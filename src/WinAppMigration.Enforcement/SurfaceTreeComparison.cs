@@ -36,7 +36,7 @@ internal sealed record SurfaceTreeComparisonResult(
 internal static class SurfaceTreeComparison
 {
     // Bump when parsing, normalization, or comparison semantics change.
-    internal const string RulesIdentity = "semantic-uia:2";
+    internal const string RulesIdentity = "semantic-uia:2-target-closure-ablation";
 
     private const int MaximumDifferences = 8;
     private const int MaximumValueCharacters = 256;

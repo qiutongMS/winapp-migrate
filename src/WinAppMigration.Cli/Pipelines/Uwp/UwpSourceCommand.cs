@@ -14,12 +14,9 @@ internal sealed class UwpSourceCommand : Command
     public UwpSourceCommand(IEnforcementProcessRunner processRunner)
         : base(
             "source",
-            "Run and inspect the exact report-recorded UWP source project through a source-oracle evidence gateway.")
+            "Inventory source definitions only; source runtime diagnostics are unavailable in this experiment.")
     {
         Subcommands.Add(new InventoryCommand());
-        Subcommands.Add(new RunCommand(processRunner));
-        Subcommands.Add(new DiagnoseCommand(processRunner));
-        Subcommands.Add(new CaptureCommand(processRunner));
     }
 
     private sealed class InventoryCommand : Command

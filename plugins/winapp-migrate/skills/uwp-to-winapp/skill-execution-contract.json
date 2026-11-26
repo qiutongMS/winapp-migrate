@@ -38,7 +38,7 @@
         "ui"
       ],
       "allowHelp": true,
-      "reason": "Raw 'winapp {verb}' is not permitted in an active UWP migration workspace. Use 'winapp-migrate uwp source ...' for source-oracle operations or 'winapp-migrate uwp closure ...' for target operations so evidence and process identity remain provenance-bound."
+      "reason": "Raw 'winapp {verb}' is not permitted in this target-closure experiment. Use 'winapp-migrate uwp closure ...' for target operations so evidence and process identity remain provenance-bound. Source runtime and source/UIA comparison are unavailable."
     }
   ],
   "dynamicShellInvocationReason": "Dynamic shell invocation is not permitted in an active UWP migration workspace because the Skill execution contract cannot prove which executable will run. Invoke an approved executable by literal name or path.",

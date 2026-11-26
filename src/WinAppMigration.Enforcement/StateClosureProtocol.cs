@@ -523,21 +523,8 @@ public static class StateClosureProtocol
             issues.Add($"Surface {state.Id} destination was not identified. {identityReason}");
             reachable = false;
         }
-        var sourceVerified = !RequiredStateContracts.UsesSourceNavigation(root) ||
-            SourceNavigationContracts.Require(root, state) is not null;
-        var comparison = targetTree is null
-            ? new SurfaceTreeComparisonResult(
-                false,
-                false,
-                "No target UIA tree was captured.")
-            : !sourceVerified || state.Source.Status != "captured" || state.Source.TreeEvidence is null ||
-                !state.Source.Evidence.Contains(state.Source.TreeEvidence, StringComparer.Ordinal)
-            ? new SurfaceTreeComparisonResult(false, false,
-                "No complete captured source UIA tree is available; comparison remains an optional review item.")
-            : SurfaceTreeComparison.Compare(
-                root,
-                state.Source.TreeEvidence!,
-                targetTree);
+        var comparison = new SurfaceTreeComparisonResult(false, false,
+            "Source/UIA comparison is not assessed in the target-closure experiment profile.");
         if (reachable && !comparison.Matches)
             issues.Add(comparison.Reason);
 

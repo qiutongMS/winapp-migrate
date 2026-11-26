@@ -1,15 +1,15 @@
 ---
 name: uwp-to-winapp
-description: "Use immediately when migrating, porting, or converting a C# UWP app to WinUI 3 or the Windows App SDK, including projects using Windows.UI.Xaml or UWP Package.appxmanifest files. C++/WinRT and Visual Basic UWP migrations are out of scope."
+description: "Experimental C# UWP migration with TODO repair and target machine closure, without source runtime or UIA comparison diagnostics."
 ---
 
-# UWP to WinApp migration
+# UWP target-closure experiment
 
 Preserve the application; do not redesign it. Keep every page, control, resource, helper, and navigation destination unless authoritative platform evidence proves that WinUI 3 has no desktop equivalent. Preserve consumed values, events, bindings, asynchronous completion, errors, and lifetime behavior; empty shims are not replacements.
 
-Use `winapp-migrate uwp` for conversion, TODOs, source execution, and target closure. Do not invoke raw `winapp run`, `winapp build`, or `winapp ui`. The tool owns report facts, evidence validation, and verdicts; the agent owns source understanding, target implementation, and navigation recipes. Keep app-specific adapters in the migrated solution, not in the migration tools.
+Use `winapp-migrate uwp` for conversion, TODOs, source inventory, and target closure. Do not invoke raw `winapp run`, `winapp build`, or `winapp ui`. The tool owns report facts, evidence validation, and verdicts; the agent owns source understanding, target implementation, and navigation recipes. Keep app-specific adapters in the migrated solution, not in the migration tools.
 
-Machine acceptance is **UI Surface Reachability**: current mechanical/analyzer build and stable canonical launch, complete required/excluded source inventory and mapping, and authenticated target reachability with observed destination identity landmarks for every required surface. UIA tree comparison is optional diagnostic evidence, not a hard gate: semantically equivalent UWP and WinUI interfaces need not expose matching provider trees. Behavioral, pixel, lifecycle, restoration, timing, pointer-input, accessibility-quality, and business-logic equivalence remain separate validation obligations, not permission to omit implementation.
+Machine acceptance is **UI Surface Reachability**: current mechanical/analyzer build and stable canonical launch, complete required/excluded source inventory and mapping, and authenticated target reachability with observed destination identity landmarks for every required surface. UIA tree comparison is not assessed in this experiment profile. Behavioral, pixel, lifecycle, restoration, timing, pointer-input, accessibility-quality, and business-logic equivalence remain separate validation obligations, not permission to omit implementation.
 
 Use `winapp-migrate --version` and the relevant command's `--help` to inspect the installed CLI. Let the tool validate artifact versions and report missing prerequisites; do not hand-edit mechanically owned report fields or derived evidence.
 
@@ -41,23 +41,20 @@ Use `decide-project-item` for report-declared project-item decisions.
 
 ## 2. Inventory source UI surfaces
 
-Read [the surface plan and capture guide](references/ui-surface-parity.md). Run `winapp-migrate uwp source inventory "<target>"` to obtain source definition keys, including inherited XAML roots and inline/code-created popups. Create `<target>\.migration-evidence\state-plan.json` using its schema and example. Account for all app-owned windows, pages, dialogs, flyouts, and independently presented user controls, including startup and navigation registrations. Declare destination-specific `targetIdentity` landmarks for every required surface, using a stable target root/control ID or heading rather than a shared window or navigation button. Seal the inventory and identities before source capture or workflow assessment:
+Read [the surface plan and capture guide](references/ui-surface-parity.md). Run `winapp-migrate uwp source inventory "<target>"` to obtain source definition keys, including inherited XAML roots and inline/code-created popups. Create `<target>\.migration-evidence\state-plan.json` using its schema and example. Account for all app-owned windows, pages, dialogs, flyouts, and independently presented user controls, including startup and navigation registrations. Declare destination-specific `targetIdentity` landmarks for every required surface, using a stable target root/control ID or heading rather than a shared window or navigation button. Seal the inventory and identities before workflow assessment:
 
 ```powershell
 winapp-migrate uwp closure seal-contract "<target>"
 winapp-migrate uwp closure assess "<target>"
 ```
 
-## 3. Optionally capture source surface diagnostics
+## 3. Source comparison is unavailable
 
-```powershell
-winapp-migrate uwp source run "<target>"
-winapp-migrate uwp source capture "<target>" -- inspect -w <source-hwnd> --json
-```
-
-Skip this step when source automation is unavailable or comparison is not useful; it is not a target-capture prerequisite. For a diagnostic baseline, capture the initial state, navigate using `source capture`, and finish with a complete semantic UIA tree. Declare the actual route and `startSurfaceId`, then optionally freeze that observed route with `closure bind-source "<target>" --surface "<surface-id>" --probe "<initial-probe.json>" --probe "<action-probe.json>" --probe "<final-probe.json>"`. The tool sets the captured source observation; do not author success flags. A zero-action startup uses one inspect receipt. A bound baseline remains immutable.
-
-If automation cannot produce a complete source tree, leave its comparison unverified and report the limitation; continue with authentic target navigation. Never infer a tree from source code or substitute a screenshot.
+Read source code and inventory to understand routes and destination identities.
+Do not invoke source run/capture/diagnose or closure bind-source, use another
+product binary to restore them, or manufacture source baseline receipts.
+Keep source/comparison results unverified. Target observations and identity
+checks remain required; this profile does not relax target machine closure.
 
 ## 4. Implement migration TODOs
 
@@ -97,7 +94,7 @@ Repair actual failures and retry as needed. Use `closure diagnose` for raw diagn
 
 ## 6. Capture and record surface checks
 
-For each required surface, declare its actual navigation recipe from source understanding and execute it against the current replay-owned HWND. Source tree binding is optional:
+For each required surface, declare its actual navigation recipe from source understanding and execute it against the current replay-owned HWND. Source tree binding is unavailable:
 
 ```powershell
 winapp-migrate uwp closure navigate "<target>" --surface "<surface-id>" --window <target-hwnd>
@@ -105,7 +102,8 @@ winapp-migrate uwp closure navigate "<target>" --surface "<surface-id>" --window
 
 The tool checks the parent's current proof and declared identity landmarks, stops at the first failed action, captures the final observation, and requires the destination's visible landmarks before recording reachability. A currently reachable parent can start a dependent route without source capture or parity success. Incidental focus, unrelated data, and framework wrappers do not block identity checks; explicitly declared scene state still must match. Manual `closure capture` and `record-surface` require the complete ordered trace, including its initial inspect. Reachability needs genuine successful navigation, supported target observations, current ownership, and authenticated receipts; a partial target observation never proves full tree parity. The tool derives the two outcomes separately and shares the current facts with exactly mapped TODOs.
 
-The tool automatically attempts screenshots alongside source and surface-bound target JSON inspections. Retain `.migration-evidence/comparison/index.html` and its linked artifacts for the before/after record; missing or stale screenshots are labeled, not an extra acceptance gate or a substitute for UIA evidence.
+The tool may retain target screenshots alongside surface-bound JSON inspections.
+They are target evidence, not a source/target comparison or an extra acceptance gate.
 
 ## 7. Finalize
 

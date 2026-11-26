@@ -19,7 +19,6 @@ internal sealed class UwpEnforceCommand : Command
         windowOwnerResolver ??= processRunner as IWindowOwnerResolver ?? WindowsWindowOwnerResolver.Instance;
         Subcommands.Add(new AssessCommand(windowOwnerResolver));
         Subcommands.Add(new SealContractCommand());
-        Subcommands.Add(new BindSourceCommand());
         Subcommands.Add(new NavigateCommand(processRunner, windowOwnerResolver));
         Subcommands.Add(new RebindSelectorCommand());
         Subcommands.Add(new RunCommand(processRunner, windowOwnerResolver));
