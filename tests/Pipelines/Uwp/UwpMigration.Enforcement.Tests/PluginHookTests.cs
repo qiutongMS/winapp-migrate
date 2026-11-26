@@ -31,7 +31,7 @@ public sealed class PluginHookTests
     }
 
     [TestMethod]
-    public async Task Guard_DeniesBareAbsoluteAndEnvironmentWinAppOperations()
+    public async Task Guard_AllowsOrdinaryToolsWithoutAClosureGateway()
     {
         using var fixture = await HookFixture.CreateAsync();
         var commands = new[]
@@ -55,10 +55,7 @@ public sealed class PluginHookTests
 
             Assert.AreEqual(0, result.ExitCode, result.Error);
             var output = JsonNode.Parse(result.Output)!.AsObject();
-            Assert.AreEqual("deny", output["permissionDecision"]!.GetValue<string>());
-            StringAssert.Contains(
-                output["permissionDecisionReason"]!.GetValue<string>(),
-                "not permitted");
+            Assert.AreEqual(0, output.Count);
         }
     }
 
@@ -94,16 +91,13 @@ public sealed class PluginHookTests
             sessionId: "persisted-session");
         Assert.AreEqual("{}", allowed.Output.Trim());
 
-        var denied = await fixture.InvokeAsync(
+        var ordinary = await fixture.InvokeAsync(
             "winapp ui list-windows --json",
             cwd: fixture.Outside.FullName,
             sessionId: "persisted-session");
 
-        Assert.AreEqual(0, denied.ExitCode, denied.Error);
-        Assert.AreEqual(
-            "deny",
-            JsonNode.Parse(denied.Output)!["permissionDecision"]!
-                .GetValue<string>());
+        Assert.AreEqual(0, ordinary.ExitCode, ordinary.Error);
+        Assert.AreEqual("{}", ordinary.Output.Trim());
     }
 
     [TestMethod]

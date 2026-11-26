@@ -32,11 +32,9 @@ public static class TodoExecutionService
         var todos = string.IsNullOrWhiteSpace(todoId)
             ? context.Report.Todos
             : context.Report.Todos.Where(todo => todo.Id == todoId).ToList();
-        if (todos.Count == 0)
+        if (todos.Count == 0 && !string.IsNullOrWhiteSpace(todoId))
             throw new InvalidDataException(
-                string.IsNullOrWhiteSpace(todoId)
-                    ? "migration-report.json does not contain any TODOs."
-                    : $"migration-report.json does not contain TODO '{todoId}'.");
+                $"migration-report.json does not contain TODO '{todoId}'.");
 
         var fingerprint = await TargetFingerprint.ComputeAsync(target, cancellationToken);
         using var verification = StateClosureSeal.BeginVerification();

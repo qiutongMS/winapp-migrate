@@ -22,34 +22,5 @@
       }
     ]
   },
-  "shellRules": [
-    {
-      "id": "canonical-winapp-gateway",
-      "executables": [
-        "winapp",
-        "winapp.exe"
-      ],
-      "environmentInvocations": [
-        "$env:WINAPP_MIGRATE_WINAPP_PATH"
-      ],
-      "verbs": [
-        "run",
-        "build",
-        "ui"
-      ],
-      "allowHelp": true,
-      "reason": "Raw 'winapp {verb}' is not permitted in an active UWP migration workspace. Use 'winapp-migrate uwp source ...' for source-oracle operations or 'winapp-migrate uwp closure ...' for target operations so evidence and process identity remain provenance-bound."
-    }
-  ],
-  "dynamicShellInvocationReason": "Dynamic shell invocation is not permitted in an active UWP migration workspace because the Skill execution contract cannot prove which executable will run. Invoke an approved executable by literal name or path.",
-  "opaqueProcessLaunchers": [
-    "bash",
-    "cmd",
-    "powershell",
-    "pwsh",
-    "sh",
-    "saps",
-    "start",
-    "Start-Process"
-  ]
+  "shellRules": []
 }

@@ -13,13 +13,8 @@ internal static class TodoExecutionProgressStore
         CancellationToken cancellationToken)
     {
         var files = await UwpWorkspaceStore.LoadAsync(target, cancellationToken);
-        if (files.StatePlanError is not null)
-            throw new InvalidDataException(files.StatePlanError);
-        var runtime = await UwpWorkspaceStore.LoadRuntimeEvidenceAsync(files.Target, cancellationToken);
-        if (runtime.BuildError is not null || runtime.ReplayError is not null)
-            throw new InvalidDataException(runtime.BuildError ?? runtime.ReplayError);
         return new TodoExecutionContext(
-            files.Report, files.StatePlan, runtime.Build, runtime.Replay,
+            files.Report, null, null, null,
             await LoadProgressAsync(files.Target, cancellationToken));
     }
 

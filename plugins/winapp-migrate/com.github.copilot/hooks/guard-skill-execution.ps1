@@ -294,7 +294,7 @@ function Test-RuleExecutable {
 function Find-DeniedShellOperation {
     param(
         [Parameter(Mandatory)] [string] $Command,
-        [Parameter(Mandatory)] $ShellRules,
+        [Parameter(Mandatory)] [AllowNull()] [AllowEmptyCollection()] $ShellRules,
         [string] $DynamicInvocationReason,
         $OpaqueProcessLaunchers
     )
@@ -319,6 +319,7 @@ function Find-DeniedShellOperation {
         },
         $true)
     foreach ($rule in @($ShellRules)) {
+        if ($null -eq $rule) { continue }
         foreach ($commandAst in $commands) {
             if (Test-RuleExecutable $commandAst $rule) {
                 $verb = Get-CommandVerb $commandAst

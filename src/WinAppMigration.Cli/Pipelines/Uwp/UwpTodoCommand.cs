@@ -19,51 +19,7 @@ internal sealed class UwpTodoCommand : Command
         Subcommands.Add(new AssessCommand(windowOwnerResolver));
         Subcommands.Add(new StatusCommand(windowOwnerResolver));
         Subcommands.Add(new RecordCommand());
-        Subcommands.Add(new BindSurfaceCommand());
         Subcommands.Add(new DiscoverCommand());
-    }
-
-    private sealed class BindSurfaceCommand : Command
-    {
-        internal BindSurfaceCommand()
-            : base(
-                "bind-surface",
-                "Bind one exact surface-backed completion check to a TODO whose UI surface was not mechanically knowable.")
-        {
-            var target = TargetArgument();
-            var todoId = TodoIdArgument();
-            var state = RequiredStringOption(
-                "--surface",
-                "Exact existing surface-plan ID.");
-            var checkId = RequiredStringOption(
-                "--check-id",
-                "Stable globally unique completion-check ID.");
-            var summary = RequiredStringOption(
-                "--summary",
-                "Why these surface checks prove the TODO source invariant.");
-            var assertions = RepeatedRequiredOption(
-                "--check",
-                "Exact supported surface check ID required by this TODO.");
-            Arguments.Add(target);
-            Arguments.Add(todoId);
-            Options.Add(state);
-            Options.Add(checkId);
-            Options.Add(summary);
-            Options.Add(assertions);
-            SetAction((result, token) => InvokeGuardedAsync(async () =>
-            {
-                var todo = await TodoExecutionService.BindStateAsync(
-                    result.GetValue(target)!,
-                    result.GetValue(todoId)!,
-                    result.GetValue(state)!,
-                    result.GetValue(checkId)!,
-                    result.GetValue(summary)!,
-                    result.GetValue(assertions) ?? [],
-                    token);
-                Write(todo);
-                return 0;
-            }));
-        }
     }
 
     private sealed class StatusCommand : Command
@@ -71,31 +27,22 @@ internal sealed class UwpTodoCommand : Command
         internal StatusCommand(IWindowOwnerResolver windowOwnerResolver)
             : base(
                 "status",
-                "Emit implementation progress, current scoped project/surface verification, and human handoff items.")
+                "Emit implementation progress only; machine verification is not assessed in this experiment.")
         {
             var target = TargetArgument();
             Arguments.Add(target);
             SetAction((result, token) => InvokeGuardedAsync(async () =>
             {
                 var targetValue = result.GetValue(target)!;
-                var (closure, todos) = await UwpEnforcementRunner.StatusAsync(
+                var assessments = await TodoExecutionService.AssessAsync(
                     targetValue,
-                    windowOwnerResolver,
-                    token);
+                    windowOwnerResolver: windowOwnerResolver,
+                    cancellationToken: token);
                 Write(new
                 {
                     schemaVersion = "1.0",
-                    closure.GeneratedAt,
-                    closure.Phase,
-                    closure.Stage,
-                    closure.Status,
-                    closure.Telemetry,
-                    lastObservedAt = closure.Workflow?.LastObservedAt,
-                    closure.Frontier,
-                    closure.Disposition,
-                    todoProgress = todos,
-                    currentAction =
-                        closure.Frontier?.Reason ?? todos.CurrentAction
+                    capabilityProfile = "migration-repair",
+                    todoProgress = assessments.Select(RepairAssessment).ToArray()
                 });
                 return 0;
             }));
@@ -125,8 +72,8 @@ internal sealed class UwpTodoCommand : Command
                     windowOwnerResolver,
                     token);
                 Write<object>(assessments.Count == 1
-                    ? assessments[0]
-                    : assessments);
+                    ? RepairAssessment(assessments[0])
+                    : assessments.Select(RepairAssessment).ToArray());
                 return 0;
             }));
         }
@@ -177,7 +124,7 @@ internal sealed class UwpTodoCommand : Command
                         result.GetValue(retryCondition),
                         result.GetValue(evidence) ?? [],
                         token);
-                Write(assessment);
+                Write(RepairAssessment(assessment));
                 return 0;
             }));
         }
@@ -293,6 +240,19 @@ internal sealed class UwpTodoCommand : Command
             AllowMultipleArgumentsPerToken = false,
             Description = description
         };
+
+    private static object RepairAssessment(TodoExecutionAssessment assessment) => new
+    {
+        todo = assessment.Todo,
+        implementationStatus = assessment.ImplementationStatus,
+        verificationStatus = "not-assessed",
+        verificationScope = "outside-migration-repair-profile",
+        attempt = assessment.Attempt,
+        history = assessment.History,
+        nextOperation = assessment.ImplementationStatus == "implemented"
+            ? "review-implementation" : "record-implementation",
+        nextCommand = "Review the source-preserving implementation with ordinary build/runtime tools. This profile provides no surface binding or machine acceptance verdict."
+    };
 
     private static void Write<T>(T value) =>
         Console.Out.WriteLine(
