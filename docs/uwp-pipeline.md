@@ -134,7 +134,7 @@ remain actionable.
 
 ## TODO implementation and verification
 
-`todo status/record` load report/TODO bookkeeping only, do not fingerprint or assess the application, and report `not-assessed` verification. Pending implementation takes priority over acceptance binding or handoffs. Explicit `todo assess` evaluates current project/build and exact mapped `target-reachable` checks. Existing `uia-structure-match` checks remain unverified diagnostic/human obligations; target proof does not manufacture parity. Project-only TODOs need no surface binding. Business obligations remain explicit human-validation items rather than invented homepage bindings or hidden UI gates. Shared signed target proof serves exactly mapped TODOs without a duplicate verification receipt. Resolved TODOs may leave the report without invalidating retained implementation history.
+`todo status/record` load report/TODO bookkeeping only and do not fingerprint or assess the application. Status reports implementation counts and history, not verification counts or a surface frontier; record reports `not-assessed` verification. Pending implementation takes priority over acceptance binding or handoffs. Explicit `todo assess` evaluates current project/build and exact mapped `target-reachable` checks. Existing `uia-structure-match` checks remain unverified diagnostic/human obligations; target proof does not manufacture parity. Project-only TODOs need no surface binding. Business obligations remain explicit human-validation items rather than invented homepage bindings or hidden UI gates. Shared signed target proof serves exactly mapped TODOs without a duplicate verification receipt. Resolved TODOs may leave the report without invalidating retained implementation history.
 
 Startup/resource TODOs initially contain `surface-binding` requests addressed to the TODO, not invented surface IDs. `todo bind-surface` resolves a request against an actual required inventory surface while preserving all requested checks and existing project/concrete surface obligations. Until resolved, the request remains pending rather than verified or an out-of-scope business handoff.
 
@@ -204,11 +204,7 @@ input, accessibility quality, and business logic do not participate in this
 closure contract.
 `finalize` synchronizes mapped TODOs and report summaries against the original
 signed evidence. There is no separate live semantic-finding completion system.
-Legacy unfinished finding obligations are carried into TODOs or explicit human
-handoffs without treating historical evidence as current proof. Successful
-imports retain the original input and a byte-preserving `.imported` archive;
-consumed input does not recreate retired TODOs. Unsupported or unreadable input
-remains an explicit human-review item, not an extra acceptance gate.
+Legacy semantic-finding ledgers and snapshots containing legacy finding obligations are unsupported. Enforcement workspace loading rejects them without rewriting the report or original input. Preserve those inputs separately and represent unfinished obligations through current report TODOs; there is no automatic import or `.imported` archive generation.
 Authenticated mismatch and inconclusive results can also be synchronized without declaring closure complete. Stale or modified evidence is reported as unverified, never promoted to success; `--strict` returns a nonzero exit code until full closure passes.
 Surface attestations contain product-derived target evidence hash manifests.
 Every assessment re-derives those manifests from the selected original

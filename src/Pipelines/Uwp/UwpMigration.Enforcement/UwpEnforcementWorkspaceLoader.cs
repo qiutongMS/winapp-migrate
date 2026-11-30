@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
 // Licensed under the MIT License.
 
+using System.Text.Json;
 using WinAppMigration.Enforcement;
 
 namespace UwpMigration.Enforcement;
@@ -15,8 +16,6 @@ internal sealed record LoadedEnforcementWorkspace(
     DiagnosticRunAttestation? Diagnostic,
     EnforcementSnapshot? PersistedState,
     string? StateError,
-    SemanticFindingLedger? Findings,
-    string? FindingsError,
     WorkflowProgress? Progress,
     string? ArtifactError,
     DateTimeOffset GeneratedAt);
@@ -29,6 +28,12 @@ internal static class UwpEnforcementWorkspaceLoader
         using var timing = EnforcementTrace.Measure("workspace.load");
         var files = await UwpWorkspaceStore.LoadAsync(target, cancellationToken);
         target = files.Target;
+        if (!EnforcementStore.TryResolveContainedPath(
+            target, EnforcementStore.FindingLedgerPath, out var legacyPath, out var legacyPathError))
+            throw new InvalidDataException(legacyPathError);
+        if (File.Exists(legacyPath) || Directory.Exists(legacyPath))
+            throw new InvalidDataException(
+                $"Legacy semantic-finding input {EnforcementStore.FindingLedgerPath} is no longer supported. Preserve it separately and represent unfinished work as current report TODOs.");
         var project = UwpWorkspaceStore.ResolveTargetProject(files);
         var analyzer = AnalyzerReferenceInspector.Inspect(project);
         string fingerprint;
@@ -42,12 +47,14 @@ internal static class UwpEnforcementWorkspaceLoader
             target, EnforcementStore.DiagnosticAttestationPath, cancellationToken);
         var (persisted, stateError) = await EnforcementStore.TryLoadAsync<EnforcementSnapshot>(
             target, EnforcementStore.StatePath, cancellationToken);
+        if (persisted?.Findings is { ValueKind: not (JsonValueKind.Undefined or JsonValueKind.Null) } findings &&
+            (findings.ValueKind != JsonValueKind.Array || findings.GetArrayLength() > 0))
+            throw new InvalidDataException(
+                $"Legacy findings in {EnforcementStore.StatePath} are no longer supported. Preserve the original snapshot separately and represent unfinished work as current report TODOs.");
         if (stateError is null && persisted is not null &&
             persisted.SchemaVersion != EnforcementSnapshot.CurrentSchemaVersion)
             stateError = $"Unsupported enforcement snapshot schema {persisted.SchemaVersion}; only {EnforcementSnapshot.CurrentSchemaVersion} is supported.";
         stateError ??= WorkflowValidation.DispositionError(persisted?.Disposition);
-        var (findings, findingsError) = await EnforcementStore.TryLoadAsync<SemanticFindingLedger>(
-            target, EnforcementStore.FindingLedgerPath, cancellationToken);
         var artifactError = runtime.BuildError ?? runtime.ReplayError ?? attemptsError ??
             diagnosticError ?? stateError ?? WorkflowValidation.EvidenceArtifactError(
                 attempts, runtime.Build, runtime.Replay) ?? WorkflowValidation.DiagnosticError(diagnostic);
@@ -63,6 +70,6 @@ internal static class UwpEnforcementWorkspaceLoader
             !WorkflowOperationAuthentication.VerifyAnchored(target, progress.Operations))
             workflowError = "Operation history does not match the independently committed local head (rollback, omission, or legacy unordered history).";
         return new(files, project, analyzer, fingerprint, runtime, attempts, diagnostic, persisted,
-            stateError, findings, findingsError, progress, artifactError ?? workflowError, now);
+            stateError, progress, artifactError ?? workflowError, now);
     }
 }

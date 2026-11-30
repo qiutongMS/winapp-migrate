@@ -569,7 +569,6 @@ internal sealed class UwpEnforceCommand : Command
                 snapshot.Status,
                 snapshot.VerificationScope,
                 snapshot.HumanValidationItems,
-                snapshot.Findings,
                 snapshot.StateVerifications,
                 snapshot.TargetFingerprint,
                 snapshot.Gates,

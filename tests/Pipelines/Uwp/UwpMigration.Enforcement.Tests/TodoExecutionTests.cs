@@ -380,11 +380,9 @@ public sealed partial class RunnerAcceptanceTests
         var assessment = (await TodoExecutionService.AssessAsync(fixture.Root, "UWMIG014")).Single();
         Assert.AreEqual("pending", assessment.VerificationStatus);
         Assert.IsEmpty(assessment.HumanValidationItems);
-        var status = await TodoExecutionService.StatusAsync(
-            fixture.Root, await TargetFingerprint.ComputeAsync(fixture.Root), TestWindowOwnerResolver.Shared);
-        Assert.AreEqual("verification", status.Phase);
-        Assert.AreEqual(1, status.Todos.PendingVerification);
-        CollectionAssert.AreEqual(new[] { "state-1" }, status.FrontierStateIds);
+        var status = await TodoExecutionService.StatusAsync(fixture.Root);
+        Assert.AreEqual("acceptance", status.Phase);
+        Assert.AreEqual(1, status.Todos.Implemented);
     }
 
     [TestMethod]
@@ -534,9 +532,9 @@ public sealed partial class RunnerAcceptanceTests
         Assert.AreNotEqual("terminal-with-evidence",
             assessment.HumanValidationItems.Single().ExpectedOutcome);
         Assert.AreEqual("pending", (await fixture.LoadReportAsync()).Todos.Single().Status);
-        var status = await TodoExecutionService.StatusAsync(
-            fixture.Root, completed.TargetFingerprint, TestWindowOwnerResolver.Shared);
-        Assert.AreEqual("human-handoff", status.Phase);
+        var status = await TodoExecutionService.StatusAsync(fixture.Root);
+        Assert.AreEqual("acceptance", status.Phase);
+        Assert.AreEqual("UWMIG-FILE", status.HumanValidationItems.Single().TodoId);
     }
 
     [TestMethod]
@@ -871,21 +869,18 @@ public sealed partial class RunnerAcceptanceTests
         Assert.AreEqual("pending", synchronized.Todos.Single(todo => todo.Id == "UWMIG014").Status);
         Assert.AreEqual("passed", snapshot.Gates.Single(gate => gate.Id == "state-closure").Status);
 
-        var status = await UwpEnforcementRunner.StatusAsync(fixture.Root, TestWindowOwnerResolver.Shared);
-        Assert.AreEqual(snapshot.TargetFingerprint, status.Closure.TargetFingerprint);
-        Assert.AreEqual(1, status.Todos.Todos.Verified);
-        Assert.AreEqual(0, status.Todos.Todos.Failed);
-        Assert.AreEqual(1, status.Todos.Todos.HumanValidationRequired);
-        Assert.IsEmpty(status.Todos.FrontierStateIds);
+        var status = await TodoExecutionService.StatusAsync(fixture.Root);
+        Assert.AreEqual(1, status.Todos.Implemented);
+        Assert.AreEqual(1, status.Todos.PendingImplementation);
         var plan = await fixture.LoadAsync<StatePlanDocument>(ClosurePlan);
         await File.AppendAllTextAsync(fixture.Path(plan.States.Single().Target.TreeEvidence!), "modified");
-        var current = await UwpEnforcementRunner.StatusAsync(fixture.Root, TestWindowOwnerResolver.Shared);
-        Assert.AreEqual(0, current.Todos.Todos.Verified);
-        Assert.AreEqual(2, current.Todos.Todos.PendingVerification);
+        var current = await TodoExecutionService.AssessAsync(
+            fixture.Root, windowOwnerResolver: TestWindowOwnerResolver.Shared);
+        Assert.IsTrue(current.All(item => item.VerificationStatus == "pending"));
     }
 
     [TestMethod]
-    public async Task TodoExecution_StoppedStatusRejectsChangedTargetProof()
+    public async Task TodoExecution_ExplicitAssessmentAfterStopRejectsChangedTargetProof()
     {
         using var fixture = await RunnerFixture.CreateAsync();
         var report = await fixture.LoadReportAsync();
@@ -898,9 +893,9 @@ public sealed partial class RunnerAcceptanceTests
         await UwpEnforcementRunner.RecordSurfaceAsync(
             fixture.Root, TestWindowOwnerResolver.Shared, "state-1", [probe.ArtifactPath]);
         await UwpEnforcementRunner.StopAsync(fixture.Root, "external-blocker");
-        var before = await UwpEnforcementRunner.StatusAsync(
-            fixture.Root, TestWindowOwnerResolver.Shared);
-        Assert.AreEqual(1, before.Todos.Todos.Verified);
+        var before = (await TodoExecutionService.AssessAsync(
+            fixture.Root, todo.Id, TestWindowOwnerResolver.Shared)).Single();
+        Assert.AreEqual("verified", before.VerificationStatus);
 
         await File.WriteAllTextAsync(fixture.Path("ChangedAfterStop.cs"),
             "internal sealed class ChangedAfterStop { }");
@@ -908,11 +903,6 @@ public sealed partial class RunnerAcceptanceTests
             fixture.Root, todo.Id, TestWindowOwnerResolver.Shared)).Single();
         Assert.AreEqual("pending", direct.VerificationStatus);
 
-        var combined = await UwpEnforcementRunner.StatusAsync(
-            fixture.Root, TestWindowOwnerResolver.Shared);
-        Assert.AreNotEqual(before.Closure.TargetFingerprint, combined.Closure.TargetFingerprint);
-        Assert.AreEqual(0, combined.Todos.Todos.Verified);
-        Assert.AreEqual(1, combined.Todos.Todos.PendingVerification);
     }
 
     [TestMethod]

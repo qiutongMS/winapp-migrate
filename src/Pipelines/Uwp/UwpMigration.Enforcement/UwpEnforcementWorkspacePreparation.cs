@@ -9,7 +9,6 @@ internal sealed record PreparedEnforcementWorkspace(
     LoadedEnforcementWorkspace Loaded,
     string? RequiredContractHash,
     string? RequiredContractError,
-    string? FindingLedgerError,
     string? ArtifactError);
 
 internal static class UwpEnforcementWorkspacePreparation
@@ -32,28 +31,6 @@ internal static class UwpEnforcementWorkspacePreparation
             catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException)
             { requiredError = exception.Message; }
         }
-        var (report, importError) = await LegacyFindingImporter.ImportAsync(
-            files.ReportPath, files.Report, loaded.Findings, loaded.FindingsError, cancellationToken);
-        var findingsError = loaded.FindingsError;
-        if (findingsError is null && loaded.StateError is null &&
-            loaded.PersistedState?.Findings is { Count: > 0 } legacySnapshot)
-        {
-            var snapshotFindings = new SemanticFindingLedger
-            {
-                Findings = legacySnapshot.Where(finding => finding is null ||
-                    loaded.Findings?.Findings?.Any(existing => existing?.Id == finding.Id) != true).ToList()
-            };
-            var snapshotError = EnforcementStore.LegacyFindingError(snapshotFindings, null);
-            if (snapshotError is null)
-            {
-                (report, snapshotError) = await LegacyFindingImporter.ImportAsync(
-                    files.ReportPath, report, snapshotFindings, null, cancellationToken, EnforcementStore.StatePath);
-                importError ??= snapshotError;
-            }
-            else
-                findingsError = $"{EnforcementStore.StatePath}: {snapshotError}";
-        }
-        loaded = loaded with { Files = files with { Report = report } };
         var artifactError = loaded.ArtifactError;
         if (loaded.PersistedState?.Disposition is not { Terminal: true } && artifactError is null)
         {
@@ -68,7 +45,6 @@ internal static class UwpEnforcementWorkspacePreparation
             }
             catch (InvalidDataException exception) { artifactError = exception.Message; }
         }
-        return new(loaded, requiredHash, requiredError,
-            importError ?? EnforcementStore.LegacyFindingError(loaded.Findings, findingsError), artifactError);
+        return new(loaded, requiredHash, requiredError, artifactError);
     }
 }

@@ -28,6 +28,34 @@ public sealed partial class RunnerAcceptanceTests
     }
 
     [TestMethod]
+    [DataRow("record")]
+    [DataRow("synchronize")]
+    public async Task Repair_FinalPublicationRejectsInputsChangedDuringVerification(string operation)
+    {
+        using var fixture = await RunnerFixture.CreateAsync();
+        var probe = await CaptureClosureProbeAsync(fixture);
+        if (operation == "synchronize")
+            await UwpEnforcementRunner.RecordSurfaceAsync(
+                fixture.Root, TestWindowOwnerResolver.Shared, "state-1", [probe.ArtifactPath]);
+        var reportPath = fixture.Path("migration-report.json");
+        var report = await File.ReadAllTextAsync(reportPath);
+        var snapshot = await File.ReadAllTextAsync(fixture.Path(EnforcementStore.StatePath));
+        var resolver = new PublicationMutationResolver(
+            () => operation == "record"
+                ? File.Exists(fixture.Path(StateClosureProtocol.AttestationPath("state-1")))
+                : File.ReadAllText(reportPath) != report,
+            () => File.WriteAllText(fixture.Path("ChangedDuringVerification.cs"),
+                "internal sealed class ChangedDuringVerification { }"));
+
+        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() => operation == "record"
+            ? UwpEnforcementRunner.RecordSurfaceAsync(fixture.Root, resolver, "state-1", [probe.ArtifactPath])
+            : UwpEnforcementRunner.SynchronizeReportAsync(fixture.Root, resolver));
+        Assert.IsTrue(resolver.Mutated);
+        StringAssert.Contains(error.Message, "Target inputs changed during");
+        Assert.AreEqual(snapshot, await File.ReadAllTextAsync(fixture.Path(EnforcementStore.StatePath)));
+    }
+
+    [TestMethod]
     public async Task Repair_DiagnosticsAssociateOnlyKnownExactTodoLocations()
     {
         using var fixture = await RunnerFixture.CreateAsync();
@@ -153,6 +181,24 @@ public sealed partial class RunnerAcceptanceTests
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
             runner.InvokeUiAsync(fixture.Root, "winapp", ["inspect", "--json", "-w", "42"]));
         Assert.AreEqual(2, process.CallCount);
+    }
+
+    private sealed class PublicationMutationResolver(Func<bool> ready, Action mutate) : IWindowOwnerResolver
+    {
+        internal bool Mutated { get; private set; }
+
+        public bool TryGetProcessId(long windowHandle, out int processId) =>
+            TestWindowOwnerResolver.Shared.TryGetProcessId(windowHandle, out processId);
+
+        public bool TryGetProcessIdentity(int processId, out ProcessIdentity identity)
+        {
+            if (!Mutated && ready())
+            {
+                Mutated = true;
+                mutate();
+            }
+            return TestWindowOwnerResolver.Shared.TryGetProcessIdentity(processId, out identity);
+        }
     }
 
     private sealed class DevelopmentLifetimeResolver(Func<bool> isRunning) : IWindowOwnerResolver

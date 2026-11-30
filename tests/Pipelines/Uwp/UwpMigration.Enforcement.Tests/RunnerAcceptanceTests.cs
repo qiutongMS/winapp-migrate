@@ -15,128 +15,53 @@ namespace UwpMigration.Enforcement.Tests;
 public sealed partial class RunnerAcceptanceTests
 {
     [TestMethod]
-    public async Task LegacyFindings_ImportOnceWithoutTrustingEvidenceOrWritingTheLedger()
+    [DataRow("{")]
+    [DataRow("""{"schemaVersion":"1.0","findings":[]}""")]
+    [DataRow("""{"schemaVersion":"1.0","findings":[{"status":"open"}]}""")]
+    [DataRow("""{"schemaVersion":"1.0","findings":[{"status":"resolved"}]}""")]
+    public async Task LegacyFindings_LedgerIsRejectedWithoutWorkspaceWrites(string input)
     {
         using var fixture = await RunnerFixture.CreateAsync();
-        var legacy = new SemanticFindingLedger
-        {
-            Findings =
-            [
-                new SemanticFinding
-                {
-                    Id = "mapped", Category = "surface", Status = "open", StateIds = ["state-1"],
-                    SourceInvariant = "Preserve the required surface.", CompletionCondition = "Its structure matches.",
-                    ValidationEvidence = ["old-untrusted-proof.json"],
-                    CompletionAssertions =
-                    [
-                        new FindingCompletionAssertion { StateId = "state-1", AssertionId = SurfaceCheckIds.StructureMatch },
-                        new FindingCompletionAssertion { StateId = "state-1", AssertionId = "activation-contract" }
-                    ],
-                    NextActions = ["Review activation without inferring UI parity."]
-                },
-                new SemanticFinding
-                {
-                    Id = "resolved", Category = "behavior", Status = "resolved",
-                    SourceInvariant = "A resolved old issue.", CompletionCondition = "Already resolved."
-                }
-            ]
-        };
-        await EnforcementStore.WriteAtomicAsync(fixture.Root, EnforcementStore.FindingLedgerPath, legacy);
-        var original = await File.ReadAllTextAsync(fixture.Path(EnforcementStore.FindingLedgerPath));
-
-        var before = await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
-        var imported = (await fixture.LoadReportAsync()).Todos.Single();
-        Assert.AreEqual("pending", imported.Status);
-        Assert.HasCount(2, imported.Guidance!.CompletionChecks);
-        var mapped = imported.Guidance.CompletionChecks.Single(check => check.VerificationKind == "surface-check");
-        Assert.AreEqual("state-1", mapped.Target);
-        CollectionAssert.AreEqual(new[] { SurfaceCheckIds.StructureMatch }, mapped.AssertionIds);
-        CollectionAssert.Contains(imported.Discovery!.Evidence, "old-untrusted-proof.json");
-        Assert.HasCount(2, before.HumanValidationItems);
-        Assert.IsTrue(before.HumanValidationItems.All(item => item.TodoId == imported.Id));
-        Assert.IsTrue(before.HumanValidationItems.Any(item => item.CheckId == mapped.Id));
-
-        await new UwpEnforcementRunner(SuccessfulLaunch()).RunAsync(fixture.Root, new UwpEnforcementOptions());
-        await fixture.VerifyStateAsync();
-        var synchronized = await UwpEnforcementRunner.SynchronizeReportAsync(fixture.Root, TestWindowOwnerResolver.Shared);
-        await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
-        var after = (await fixture.LoadReportAsync()).Todos.Single();
-
-        Assert.AreEqual("passed", synchronized.Status);
-        Assert.AreEqual("pending", after.Status);
-        Assert.AreEqual(imported.Id, after.Id);
-        Assert.HasCount(2, after.Guidance!.CompletionChecks);
-        Assert.AreEqual(original, await File.ReadAllTextAsync(fixture.Path(EnforcementStore.FindingLedgerPath)));
-        var stateJson = JsonNode.Parse(await File.ReadAllTextAsync(fixture.Path(EnforcementStore.StatePath)))!;
-        Assert.IsNull(stateJson["findings"]);
+        await EnforcementStore.WriteTextAtomicAsync(fixture.Root, EnforcementStore.FindingLedgerPath, input);
+        var before = CaptureWorkspaceFiles(fixture.Root);
+        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared));
+        StringAssert.Contains(error.Message, "no longer supported");
+        CollectionAssert.AreEquivalent(before, CaptureWorkspaceFiles(fixture.Root));
     }
 
     [TestMethod]
-    public async Task LegacyFindings_SnapshotOnlyObligationIsPreservedBeforeTheSnapshotIsReplaced()
+    [DataRow("""[{"id":"snapshot-only","status":"open"}]""")]
+    [DataRow("[null]")]
+    [DataRow("""{"unexpected":"legacy obligations"}""")]
+    public async Task LegacyFindings_SnapshotIsRejectedWithoutWorkspaceWrites(string input)
     {
         using var fixture = await RunnerFixture.CreateAsync();
-        await WriteLegacySnapshotAsync(fixture,
-            new SemanticFinding
-            {
-                Id = "snapshot-only", Category = "behavior", Status = "open",
-                SourceInvariant = "Do not lose an old unfinished obligation.",
-                CompletionCondition = "Review its original scope."
-            });
-
-        await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
-        await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
-
-        var todo = (await fixture.LoadReportAsync()).Todos.Single();
-        Assert.AreEqual("pending", todo.Status);
-        Assert.AreEqual("Do not lose an old unfinished obligation.", todo.Summary);
-        CollectionAssert.Contains(todo.Discovery!.Evidence, EnforcementStore.StatePath);
+        await WriteLegacySnapshotAsync(fixture, input);
+        var before = CaptureWorkspaceFiles(fixture.Root);
+        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared));
+        StringAssert.Contains(error.Message, "no longer supported");
+        CollectionAssert.AreEquivalent(before, CaptureWorkspaceFiles(fixture.Root));
     }
 
     [TestMethod]
-    public async Task LegacyFindings_VerifiedAwayLinkedTodoIsNotRecreatedFromOldInput()
+    public async Task LegacyFindings_EmptySnapshotFieldHasNoObligations()
     {
         using var fixture = await RunnerFixture.CreateAsync();
-        var report = await fixture.LoadReportAsync();
-        report.Todos.Add(new MigrationTodo
-        {
-            Id = "VERIFY-AWAY", Category = "behavior", Priority = "required",
-            Summary = "Repair a source obligation.", Reason = "Later verification removes this TODO."
-        });
-        await fixture.SaveReportAsync(report);
-        await EnforcementStore.WriteAtomicAsync(fixture.Root, EnforcementStore.FindingLedgerPath,
-            new SemanticFindingLedger
-            {
-                Findings =
-                [
-                    new SemanticFinding
-                    {
-                        Id = "linked-verify-away", Category = "behavior", Status = "open", TodoIds = ["VERIFY-AWAY"],
-                        SourceInvariant = "Repair a source obligation.", CompletionCondition = "The repair is complete."
-                    }
-                ]
-            });
-        var original = await File.ReadAllBytesAsync(fixture.Path(EnforcementStore.FindingLedgerPath));
-        await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
-        report = await fixture.LoadReportAsync();
-        Assert.AreEqual("VERIFY-AWAY", report.Todos.Single().Id);
-        report.Todos.Clear();
-        await fixture.SaveReportAsync(report);
-
-        await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
-        await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
-
+        await WriteLegacySnapshotAsync(fixture, "[]");
+        var snapshot = await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
+        Assert.AreEqual("passed", snapshot.Gates.Single(gate => gate.Id == "enforcement-artifacts").Status);
         Assert.IsEmpty((await fixture.LoadReportAsync()).Todos);
-        CollectionAssert.AreEqual(original, await File.ReadAllBytesAsync(fixture.Path(EnforcementStore.FindingLedgerPath)));
-        CollectionAssert.AreEqual(original, await File.ReadAllBytesAsync(fixture.Path($"{EnforcementStore.FindingLedgerPath}.imported")));
     }
 
-    private static Task WriteLegacySnapshotAsync(RunnerFixture fixture, params SemanticFinding[] findings)
+    private static Task WriteLegacySnapshotAsync(RunnerFixture fixture, string findings)
     {
         var snapshot = JsonSerializer.SerializeToNode(new EnforcementSnapshot
         {
             Phase = "source-oracle", Status = "blocked", TargetFingerprint = "legacy"
         }, EnforcementStore.JsonOptions)!;
-        snapshot["findings"] = JsonSerializer.SerializeToNode(findings, EnforcementStore.JsonOptions);
+        snapshot["findings"] = JsonNode.Parse(findings);
         return EnforcementStore.WriteTextAtomicAsync(fixture.Root, EnforcementStore.StatePath, snapshot.ToJsonString());
     }
 

@@ -211,23 +211,6 @@ public sealed partial class EnforcementEvaluatorTests
     }
 
     [TestMethod]
-    public void Evaluate_UnreadableLegacyFindingsRequireHandoffNotAnAcceptanceGate()
-    {
-        using var fixture = new EvaluatorFixture();
-        var input = fixture.ClosedInput() with
-        {
-            FindingLedgerError = "The original legacy file could not be read."
-        };
-
-        var snapshot = EnforcementEvaluator.Evaluate(input);
-
-        Assert.AreEqual("passed", snapshot.Status);
-        Assert.IsFalse(snapshot.Gates.Any(gate => gate.Id == "findings"));
-        Assert.AreEqual("legacy-findings-input-review", snapshot.HumanValidationItems.Single().CheckId);
-        CollectionAssert.Contains(snapshot.HumanValidationItems.Single().Evidence, EnforcementStore.FindingLedgerPath);
-    }
-
-    [TestMethod]
     public void Evaluate_UnsupportedArtifactSchemaFailsClosed()
     {
         using var fixture = new EvaluatorFixture();

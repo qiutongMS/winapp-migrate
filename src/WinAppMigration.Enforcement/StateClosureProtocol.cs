@@ -760,6 +760,9 @@ public static class StateClosureProtocol
                 Read<StateClosureAttestation>(
                     root,
                     state.Target.Attestation);
+            if (attestation.SchemaVersion != "4.0")
+                throw new InvalidDataException(
+                    $"Unsupported surface closure attestation schema {attestation.SchemaVersion}; only 4.0 is supported. Recollect with closure record-surface.");
             if (attestation.Probes is not { Count: > 0 } ||
                 attestation.CheckIds is null ||
                 attestation.Evidence is null ||
@@ -772,17 +775,12 @@ public static class StateClosureProtocol
             if (!StateClosureSeal.Verify(attestation))
                 throw new InvalidDataException(
                     "Surface closure attestation integrity seal is missing or invalid.");
-            var recordedReplay = replay;
-            var durable = attestation.SchemaVersion == "4.0";
-            if (durable)
-            {
-                if (attestation.TargetRules != TargetRulesIdentity ||
-                    StateClosureSeal.ReadContractAnchor(ProofAnchorName(root, state.Id)) !=
-                        FileHash(root, state.Target.Attestation))
-                    throw new InvalidDataException("Surface proof was not committed by record-surface, was modified, or uses different target validation rules.");
-                recordedReplay = Read<ReplayAttestation>(
-                    root, CanonicalAttestationTrust.ReplayArchivePath(attestation.ReplayAttestationId));
-            }
+            if (attestation.TargetRules != TargetRulesIdentity ||
+                StateClosureSeal.ReadContractAnchor(ProofAnchorName(root, state.Id)) !=
+                    FileHash(root, state.Target.Attestation))
+                throw new InvalidDataException("Surface proof was not committed by record-surface, was modified, or uses different target validation rules.");
+            var recordedReplay = Read<ReplayAttestation>(
+                root, CanonicalAttestationTrust.ReplayArchivePath(attestation.ReplayAttestationId));
             var derived = DeriveCore(
                 root,
                 state,
@@ -790,9 +788,8 @@ public static class StateClosureProtocol
                 attestation.Probes,
                 now,
                 windowOwnerResolver ?? WindowsWindowOwnerResolver.Instance,
-                durable ? replay : null);
-            if (attestation.SchemaVersion != "4.0" ||
-                attestation.Producer !=
+                replay);
+            if (attestation.Producer !=
                     MigrationArtifactClass.Producer ||
                 attestation.ArtifactClass !=
                     MigrationArtifactClass.CanonicalAttestation ||

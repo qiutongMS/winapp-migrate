@@ -50,7 +50,10 @@ internal static class UwpEnforcementWorkspaceAssessment
         };
         EnforcementTrace.Mark("workspace.report-closure.begin");
         var (closureReady, closureReason) = AssessReportClosure(
-            loaded, checks);
+            new TodoAssessmentSession(files.Target,
+                new(report, files.StatePlan, loaded.Runtime.Build, loaded.Runtime.Replay, new()),
+                loaded.Fingerprint, windowOwnerResolver, loaded.GeneratedAt, projectChecks: checks),
+            files.StatePlanError);
         EnforcementTrace.Mark("workspace.report-closure.end");
         var input = new EnforcementEvaluationInput
         {
@@ -69,7 +72,6 @@ internal static class UwpEnforcementWorkspaceAssessment
             AnalyzerPrivateAssets = loaded.Analyzer.PrivateAssets,
             StatePlan = files.StatePlan,
             StatePlanError = files.StatePlanError,
-            FindingLedgerError = prepared.FindingLedgerError,
             ArtifactError = prepared.ArtifactError,
             Build = loaded.Runtime.Build,
             Replay = loaded.Runtime.Replay,
@@ -87,24 +89,22 @@ internal static class UwpEnforcementWorkspaceAssessment
             loaded.Fingerprint, loaded.Analyzer, loaded.Attempts, loaded.Runtime.Build, input, checks);
     }
 
-    private static (bool Ready, string Reason) AssessReportClosure(
-        LoadedEnforcementWorkspace loaded,
-        Dictionary<(string Kind, string Target, string Expected), bool> checks)
+    internal static (bool Ready, string Reason) AssessReportClosure(
+        TodoAssessmentSession session, string? statePlanError = null)
     {
-        var files = loaded.Files;
-        if (files.StatePlan is null || !string.IsNullOrWhiteSpace(files.StatePlanError))
-            return (false, files.StatePlanError ?? "A valid surface plan is required to validate report closure.");
-        var duplicate = files.Report.Todos.GroupBy(todo => todo.Id, StringComparer.Ordinal)
+        var context = session.Context;
+        if (context.Plan is null || !string.IsNullOrWhiteSpace(statePlanError))
+            return (false, statePlanError ?? "A valid surface plan is required to validate report closure.");
+        var duplicate = context.Report.Todos.GroupBy(todo => todo.Id, StringComparer.Ordinal)
             .FirstOrDefault(group => string.IsNullOrWhiteSpace(group.Key) || group.Count() > 1);
         if (duplicate is not null)
             return (false, "migration-report.json TODO IDs must be non-empty and unique before closure.");
-        foreach (var todo in files.Report.Todos.Where(todo =>
+        foreach (var todo in context.Report.Todos.Where(todo =>
             string.Equals(todo.Priority, "required", StringComparison.OrdinalIgnoreCase)))
         {
-            if (!TodoCompletionContract.ProjectClosureChecksPass(
-                files.Target, todo, files.Report, loaded.Runtime.Build, loaded.Fingerprint, checks, loaded.GeneratedAt))
+            if (!session.ProjectChecksPass(todo))
                 return (false, $"Required TODO {todo.Id} has an unsatisfied current project completion check.");
-            if (!TodoCompletionContract.StateChecksAreBound(todo, files.StatePlan))
+            if (!TodoCompletionContract.StateChecksAreBound(todo, context.Plan))
                 return (false,
                     $"Required TODO {todo.Id} must map to declared required surfaces with supported exact surface check IDs.");
         }

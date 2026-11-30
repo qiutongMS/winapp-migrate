@@ -118,25 +118,6 @@ public sealed partial class UwpEnforcementRunner
             cancellationToken, windowOwnerResolver: windowOwnerResolver);
     }
 
-    public static async Task<(EnforcementSnapshot Closure, TodoStatusSummary Todos)> StatusAsync(
-        DirectoryInfo target, IWindowOwnerResolver windowOwnerResolver,
-        CancellationToken cancellationToken = default)
-    {
-        await using var enforcementLock = await EnforcementStore.AcquireLockAsync(
-            ResolveLockTarget(target), cancellationToken);
-        using var verification = StateClosureSeal.BeginVerification();
-        var workspace = await PrepareWorkspaceAsync(target, cancellationToken, windowOwnerResolver: windowOwnerResolver);
-        var snapshot = EnforcementEvaluator.Evaluate(workspace.Input);
-        var context = new TodoExecutionContext(workspace.Report, workspace.Input.StatePlan,
-            workspace.Build, workspace.Input.Replay,
-            await TodoExecutionProgressStore.LoadProgressAsync(workspace.Target, cancellationToken));
-        var todos = TodoExecutionService.Status(new TodoAssessmentSession(
-            workspace.Target, context, workspace.Fingerprint, windowOwnerResolver,
-            workspace.Input.GeneratedAt, snapshot.StateVerifications, workspace.ProjectChecks));
-        await WriteSnapshotAsync(workspace.Target, snapshot, cancellationToken);
-        return (snapshot, todos);
-    }
-
     public static async Task<EnforcementSnapshot> StopAsync(
         DirectoryInfo target, string reason, CancellationToken cancellationToken = default)
     {
@@ -568,11 +549,11 @@ public sealed partial class UwpEnforcementRunner
         await StateClosureProtocol.RecordAsync(
             workspace.Target, state, snapshot.Replay!, probes, workspace.Input.GeneratedAt,
             windowOwnerResolver, cancellationToken);
-        var report = await MigrationReportStore.LoadAsync(workspace.ReportPath, cancellationToken);
-        await EnforcementStore.WriteAtomicAsync(workspace.Target, report.Validation.StatePlan, plan, cancellationToken);
-        var updated = await PrepareWorkspaceAsync(target, cancellationToken, windowOwnerResolver: windowOwnerResolver);
-        var recorded = EnforcementEvaluator.Evaluate(updated.Input);
-        await WriteSnapshotAsync(updated.Target, recorded, cancellationToken);
+        await EnforcementStore.WriteAtomicAsync(workspace.Target, workspace.Report.Validation.StatePlan, plan, cancellationToken);
+        var recorded = EnforcementEvaluator.Evaluate(workspace.Input with { GeneratedAt = DateTimeOffset.UtcNow });
+        if (await TargetFingerprint.ComputeAsync(workspace.Target, cancellationToken) != workspace.Fingerprint)
+            throw new InvalidDataException("Target inputs changed during surface recording; recollect after a current build and replay.");
+        await WriteSnapshotAsync(workspace.Target, recorded, cancellationToken);
         return recorded;
     }
 
@@ -618,7 +599,8 @@ public sealed partial class UwpEnforcementRunner
         var report = await MigrationReportStore.LoadAsync(
             workspace.ReportPath,
             cancellationToken);
-        SynchronizeRequiredTodos(report, plan, workspace, current.StateVerifications);
+        var (closureReady, closureReason) = SynchronizeRequiredTodos(
+            report, plan, workspace, current.StateVerifications);
         report.Validation.SourceBaseline.Status = summary.SourceStatus;
         report.Validation.SourceBaseline.States = plan.States.Select(state =>
             new MigrationValidationState
@@ -645,15 +627,22 @@ public sealed partial class UwpEnforcementRunner
             workspace.ReportPath,
             report,
             cancellationToken);
-        var updated = await PrepareWorkspaceAsync(
-            target,
-            cancellationToken, windowOwnerResolver: windowOwnerResolver);
-        var snapshot = EnforcementEvaluator.Evaluate(updated.Input);
-        await WriteSnapshotAsync(updated.Target, snapshot, cancellationToken);
+        var snapshot = EnforcementEvaluator.Evaluate(workspace.Input with
+        {
+            StatePlan = plan,
+            ReportValidation = summary,
+            ReportClosureReady = closureReady,
+            ReportClosureReason = closureReason,
+            HumanValidationItems = report.Todos.SelectMany(TodoExecutionService.OutOfScopeHandoffs).ToList(),
+            GeneratedAt = DateTimeOffset.UtcNow
+        });
+        if (await TargetFingerprint.ComputeAsync(workspace.Target, cancellationToken) != workspace.Fingerprint)
+            throw new InvalidDataException("Target inputs changed during report synchronization; synchronize after a current build and replay.");
+        await WriteSnapshotAsync(workspace.Target, snapshot, cancellationToken);
         return snapshot;
     }
 
-    private static void SynchronizeRequiredTodos(
+    private static (bool Ready, string Reason) SynchronizeRequiredTodos(
         MigrationReport report,
         StatePlanDocument plan,
         Workspace workspace,
@@ -672,7 +661,9 @@ public sealed partial class UwpEnforcementRunner
         var context = new TodoExecutionContext(report, plan, workspace.Build, workspace.Input.Replay, new());
         var session = new TodoAssessmentSession(workspace.Target, context, workspace.Fingerprint,
             workspace.Input.WindowOwnerResolver ?? WindowsWindowOwnerResolver.Instance,
-            workspace.Input.GeneratedAt, verifications, workspace.ProjectChecks);
+            DateTimeOffset.UtcNow, verifications,
+            workspace.ProjectChecks.Where(check => check.Key.Kind == "target-uwp-compatibility")
+                .ToDictionary(check => check.Key, check => check.Value));
         foreach (var todo in report.Todos.Where(todo =>
             string.Equals(todo.Priority, "required", StringComparison.OrdinalIgnoreCase) &&
             (string.Equals(todo.Status, "pending", StringComparison.OrdinalIgnoreCase) ||
@@ -688,6 +679,7 @@ public sealed partial class UwpEnforcementRunner
                 todo.Status = "pending";
             }
         }
+        return UwpEnforcementWorkspaceAssessment.AssessReportClosure(session);
     }
 
     private async Task RunBuildAsync(

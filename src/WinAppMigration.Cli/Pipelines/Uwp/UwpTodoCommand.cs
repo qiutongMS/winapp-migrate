@@ -17,7 +17,7 @@ internal sealed class UwpTodoCommand : Command
     {
         windowOwnerResolver ??= WindowsWindowOwnerResolver.Instance;
         Subcommands.Add(new AssessCommand(windowOwnerResolver));
-        Subcommands.Add(new StatusCommand(windowOwnerResolver));
+        Subcommands.Add(new StatusCommand());
         Subcommands.Add(new RecordCommand());
         Subcommands.Add(new BindSurfaceCommand());
         Subcommands.Add(new DiscoverCommand());
@@ -68,7 +68,7 @@ internal sealed class UwpTodoCommand : Command
 
     private sealed class StatusCommand : Command
     {
-        internal StatusCommand(IWindowOwnerResolver windowOwnerResolver)
+        internal StatusCommand()
             : base(
                 "status",
                 "Emit lightweight implementation bookkeeping and pending work without running acceptance checks.")

@@ -140,6 +140,27 @@ public sealed partial class RunnerAcceptanceTests
     }
 
     [TestMethod]
+    [DataRow("2.0")]
+    [DataRow("3.0")]
+    public async Task SurfaceClosure_UnsupportedSchemaIsRejectedBeforeProbeDerivation(string schema)
+    {
+        using var fixture = await RunnerFixture.CreateAsync();
+        await fixture.RunTargetAsync();
+        await fixture.VerifyStateAsync();
+        var path = StateClosureProtocol.AttestationPath("state-1");
+        var proof = await fixture.LoadAsync<StateClosureAttestation>(path);
+        proof.SchemaVersion = schema;
+        proof.Probes = ["missing-legacy-probe.json"];
+        StateClosureSeal.Sign(proof);
+        await EnforcementStore.WriteAtomicAsync(fixture.Root, path, proof);
+
+        var snapshot = await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
+        var surface = snapshot.StateVerifications.Single();
+        Assert.AreEqual("unverified", surface.Level);
+        StringAssert.Contains(surface.Reason, $"Unsupported surface closure attestation schema {schema}");
+    }
+
+    [TestMethod]
     public async Task SurfaceClosure_CampaignFinalizesVerifiedStaleUnsupportedAndMissingResultsHonestly()
     {
         using var fixture = await CreateCampaignFixtureAsync(4);

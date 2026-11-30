@@ -102,65 +102,6 @@ public sealed class StateComparison
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed class SemanticFindingLedger
-{
-    // Read-only legacy input. Unfinished obligations belong to migration-report TODOs.
-    public const string CurrentSchemaVersion = "1.0";
-
-    [JsonPropertyName("schemaVersion")]
-    public string SchemaVersion { get; set; } = CurrentSchemaVersion;
-
-    [JsonPropertyName("findings")]
-    public List<SemanticFinding> Findings { get; set; } = [];
-}
-
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed class SemanticFinding
-{
-    [JsonPropertyName("id")]
-    public required string Id { get; set; }
-
-    [JsonPropertyName("category")]
-    public required string Category { get; set; }
-
-    [JsonPropertyName("featurePaths")]
-    public List<string> FeaturePaths { get; set; } = [];
-
-    [JsonPropertyName("surfaceIds")]
-    public List<string> StateIds { get; set; } = [];
-
-    [JsonPropertyName("todoIds")]
-    public List<string> TodoIds { get; set; } = [];
-
-    [JsonPropertyName("sourceInvariant")]
-    public required string SourceInvariant { get; set; }
-
-    [JsonPropertyName("evidence")]
-    public List<string> Evidence { get; set; } = [];
-
-    [JsonPropertyName("status")]
-    public required string Status { get; set; }
-
-    [JsonPropertyName("resolutionStrategy")]
-    public string? ResolutionStrategy { get; set; }
-
-    [JsonPropertyName("appOwnedLocations")]
-    public List<string> AppOwnedLocations { get; set; } = [];
-
-    [JsonPropertyName("nextActions")]
-    public List<string> NextActions { get; set; } = [];
-
-    [JsonPropertyName("completionCondition")]
-    public required string CompletionCondition { get; set; }
-
-    [JsonPropertyName("validationEvidence")]
-    public List<string> ValidationEvidence { get; set; } = [];
-
-    [JsonPropertyName("completionChecks")]
-    public List<FindingCompletionAssertion> CompletionAssertions { get; set; } = [];
-}
-
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed class StateVerificationContract
 {
     [JsonPropertyName("startSurfaceId")]
@@ -216,16 +157,6 @@ public static class StateVerificationLevel
     public const string EvidenceValid = "evidence-valid";
     public const string SurfaceReachable = "surface-reachable";
     public const string SurfaceParityVerified = "surface-parity-verified";
-}
-
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed class FindingCompletionAssertion
-{
-    [JsonPropertyName("surfaceId")]
-    public required string StateId { get; set; }
-
-    [JsonPropertyName("checkId")]
-    public required string AssertionId { get; set; }
 }
 
 public sealed class BuildAttestation
@@ -617,7 +548,7 @@ public sealed class EnforcementSnapshot
     public List<HumanValidationItem> HumanValidationItems { get; set; } = [];
 
     [JsonPropertyName("findings"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWriting)]
-    public List<SemanticFinding> Findings { get; set; } = [];
+    public JsonElement Findings { get; set; }
 
     [JsonPropertyName("stateVerifications")]
     public List<StateVerificationSummary> StateVerifications { get; set; } = [];
@@ -775,8 +706,6 @@ public sealed record EnforcementEvaluationInput
     public required bool AnalyzerPrivateAssets { get; init; }
     public string? StatePlanError { get; init; }
     public StatePlanDocument? StatePlan { get; init; }
-    // Legacy import diagnostics produce human handoffs, not acceptance or artifact gates.
-    public string? FindingLedgerError { get; init; }
     public string? ArtifactError { get; init; }
     public BuildAttestation? Build { get; init; }
     public ReplayAttestation? Replay { get; init; }

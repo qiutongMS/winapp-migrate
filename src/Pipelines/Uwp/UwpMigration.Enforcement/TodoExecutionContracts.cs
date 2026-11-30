@@ -138,12 +138,6 @@ public sealed class TodoStatusSummary
     [JsonPropertyName("todos")]
     public required MigrationTodoProgressSummary Todos { get; set; }
 
-    [JsonPropertyName("surfaces")]
-    public List<MigrationStateProgress> States { get; set; } = [];
-
-    [JsonPropertyName("frontierSurfaceIds")]
-    public List<string> FrontierStateIds { get; set; } = [];
-
     [JsonPropertyName("totalAttempts")]
     public int TotalAttempts { get; set; }
 
@@ -171,33 +165,4 @@ public sealed class MigrationTodoProgressSummary
     [JsonPropertyName("implemented")]
     public int Implemented { get; set; }
 
-    [JsonPropertyName("pendingVerification")]
-    public int PendingVerification { get; set; }
-
-    [JsonPropertyName("failed")]
-    public int Failed { get; set; }
-
-    [JsonPropertyName("humanValidationRequired")]
-    public int HumanValidationRequired { get; set; }
-
-    [JsonPropertyName("verified")]
-    public int Verified { get; set; }
-}
-
-public sealed class MigrationStateProgress
-{
-    [JsonPropertyName("surfaceId")]
-    public required string StateId { get; set; }
-
-    [JsonPropertyName("status")]
-    public required string Status { get; set; }
-
-    [JsonPropertyName("todoIds")]
-    public List<string> TodoIds { get; set; } = [];
-
-    [JsonPropertyName("dependencySurfaceIds")]
-    public List<string> DependencyStateIds { get; set; } = [];
-
-    [JsonPropertyName("failureSignature")]
-    public string? FailureSignature { get; set; }
 }

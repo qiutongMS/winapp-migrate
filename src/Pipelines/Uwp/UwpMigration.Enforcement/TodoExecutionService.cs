@@ -68,39 +68,13 @@ public static class TodoExecutionService
     }
 
     public static async Task<TodoStatusSummary> StatusAsync(
-        DirectoryInfo target,
-        string targetFingerprint,
-        IWindowOwnerResolver? windowOwnerResolver = null,
-        CancellationToken cancellationToken = default)
-    {
-        RequireText(targetFingerprint, nameof(targetFingerprint));
-        await using var enforcementLock =
-            await EnforcementStore.AcquireLockAsync(target, cancellationToken);
-        var context = await TodoExecutionProgressStore.LoadAsync(target, cancellationToken);
-        using var verification = StateClosureSeal.BeginVerification();
-        return Status(new TodoAssessmentSession(target, context, targetFingerprint,
-            windowOwnerResolver ?? WindowsWindowOwnerResolver.Instance, DateTimeOffset.UtcNow));
-    }
-
-    internal static TodoStatusSummary Status(TodoAssessmentSession session)
-    {
-        var context = session.Context;
-        var assessments = context.Report.Todos.Select(todo =>
-            Assess(session, todo)).ToArray();
-        var surfaces = context.Plan?.States.Select(state =>
-            session.AssessSurface(state, [SurfaceCheckIds.TargetReachable])).ToArray() ?? [];
-        return TodoStatusService.Build(
-            context.Report, context.Plan, assessments, context.Progress, surfaces);
-    }
-
-    public static async Task<TodoStatusSummary> StatusAsync(
         DirectoryInfo target, CancellationToken cancellationToken = default)
     {
         target = UwpWorkspaceStore.ResolveTarget(target);
         await using var operationLock = await EnforcementStore.AcquireLockAsync(target, cancellationToken);
         var context = await TodoExecutionProgressStore.LoadBookkeepingAsync(target, cancellationToken);
         var assessments = context.Report.Todos.Select(todo => ImplementationAssessment(context, todo)).ToArray();
-        return TodoStatusService.Build(context.Report, null, assessments, context.Progress, []);
+        return TodoStatusService.Build(assessments, context.Progress);
     }
 
     public static async Task<TodoExecutionAssessment> RecordImplementationAsync(

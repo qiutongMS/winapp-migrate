@@ -113,47 +113,6 @@ public sealed partial class RunnerAcceptanceTests
     }
 
     [TestMethod]
-    public void LegacySemanticFindingInput_PreservesExactSurfaceTerminology()
-    {
-        var json = JsonSerializer.Serialize(
-            new SemanticFindingLedger
-            {
-                Findings =
-                [
-                    new SemanticFinding
-                    {
-                        Id = "SEM001",
-                        Category = "ui",
-                        StateIds = ["settings"],
-                        SourceInvariant = "Settings remains reachable.",
-                        Status = "open",
-                        CompletionCondition = "The settings surface matches.",
-                        CompletionAssertions =
-                        [
-                            new FindingCompletionAssertion
-                            {
-                                StateId = "settings",
-                                AssertionId =
-                                    SurfaceCheckIds.StructureMatch
-                            }
-                        ]
-                    }
-                ]
-            },
-            EnforcementStore.JsonOptions);
-
-        StringAssert.Contains(json, "\"surfaceIds\"");
-        StringAssert.Contains(json, "\"completionChecks\"");
-        StringAssert.Contains(json, "\"surfaceId\"");
-        StringAssert.Contains(json, "\"checkId\"");
-        Assert.IsFalse(json.Contains("\"stateIds\"", StringComparison.Ordinal));
-        Assert.IsFalse(
-            json.Contains(
-                "\"completionAssertions\"",
-                StringComparison.Ordinal));
-    }
-
-    [TestMethod]
     [DataRow("kind")]
     [DataRow("definition")]
     [DataRow("navigation")]
@@ -530,34 +489,5 @@ public sealed partial class RunnerAcceptanceTests
             }
         });
         await fixture.SaveReportAsync(report);
-        await EnforcementStore.WriteAtomicAsync(
-            fixture.Root,
-            EnforcementStore.FindingLedgerPath,
-            new SemanticFindingLedger
-            {
-                Findings =
-                [
-                    new SemanticFinding
-                    {
-                        Id = "surface-contract",
-                        Category = "surface",
-                        StateIds = ["state-1"],
-                        TodoIds = ["SURFACE-REQUIRED"],
-                        Status = "open",
-                        SourceInvariant =
-                            "Preserve the complete semantic UIA surface.",
-                        CompletionCondition =
-                            "Reachability and structure checks pass.",
-                        NextActions =
-                            ["Verify complete UI surface parity."],
-                        CompletionAssertions = checkIds.Select(id =>
-                            new FindingCompletionAssertion
-                            {
-                                StateId = "state-1",
-                                AssertionId = id
-                            }).ToList()
-                    }
-                ]
-            });
     }
 }

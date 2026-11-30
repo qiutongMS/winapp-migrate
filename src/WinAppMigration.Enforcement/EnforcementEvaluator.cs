@@ -217,16 +217,7 @@ public static class EnforcementEvaluator
         EnforcementSnapshot snapshot, EnforcementEvaluationInput input)
     {
         snapshot.Completion = WorkflowCompletion.Assess(snapshot);
-        IEnumerable<HumanValidationItem> findings = input.FindingLedgerError is { } legacyError
-            ? [new HumanValidationItem
-            {
-                CheckId = "legacy-findings-input-review",
-                Behavior = "Recover unfinished obligations from the legacy semantic-finding file.",
-                ExpectedOutcome = "Preserve the original file and transfer its unfinished work into report TODOs without trusting old evidence.",
-                Reason = legacyError,
-                Evidence = [EnforcementStore.FindingLedgerPath, EnforcementStore.StatePath]
-            }] : [];
-        snapshot.HumanValidationItems = input.HumanValidationItems.Concat(findings).Concat(
+        snapshot.HumanValidationItems = input.HumanValidationItems.Concat(
             snapshot.StateVerifications.Where(state =>
                 state.Result == SurfaceVerificationResult.HumanValidationRequired ||
                 state.Result == SurfaceVerificationResult.Mismatch ||

@@ -14,19 +14,6 @@ public sealed partial class RunnerAcceptanceTests
         using var fixture = await RunnerFixture.CreateAsync(unstarted: true);
         var plan = await fixture.LoadAsync<StatePlanDocument>(".migration-evidence/state-plan.json");
         var contract = await RequiredStateContracts.EstablishAsync(fixture.Root, plan);
-        await EnforcementStore.WriteAtomicAsync(fixture.Root, EnforcementStore.FindingLedgerPath,
-            new SemanticFindingLedger
-            {
-                Findings =
-                [
-                    new SemanticFinding
-                    {
-                        Id = "pending-import", Category = "behavior", Status = "open",
-                        SourceInvariant = "Preserve the original activation behavior.",
-                        CompletionCondition = "Review the original activation scope."
-                    }
-                ]
-            });
         await using var enforcementLock = await EnforcementStore.AcquireLockAsync(fixture.Root);
         var beforeLoad = CaptureWorkspaceFiles(fixture.Root);
         var anchor = StateClosureSeal.ReadContractAnchor("rc-doc-" + contract.Id);
@@ -40,8 +27,7 @@ public sealed partial class RunnerAcceptanceTests
         Assert.AreEqual(anchor, StateClosureSeal.ReadContractAnchor("rc-doc-" + contract.Id));
         Assert.AreEqual(contract.RequiredContractHash + "|open", anchor);
         var prepared = await UwpEnforcementWorkspacePreparation.PrepareAsync(loaded, CancellationToken.None);
-        Assert.HasCount(1, prepared.Loaded.Files.Report.Todos);
-        Assert.IsTrue(File.Exists(fixture.Path(EnforcementStore.FindingLedgerPath + ".imported")));
+        Assert.IsEmpty(prepared.Loaded.Files.Report.Todos);
         Assert.AreEqual(contract.RequiredContractHash + "|frozen",
             StateClosureSeal.ReadContractAnchor("rc-doc-" + contract.Id));
         var beforeAssessment = CaptureWorkspaceFiles(fixture.Root);
@@ -50,7 +36,7 @@ public sealed partial class RunnerAcceptanceTests
         var snapshot = EnforcementEvaluator.Evaluate(workspace.Input);
         UwpEnforcementWorkspaceAssessment.Assess(prepared, TestWindowOwnerResolver.Shared);
 
-        Assert.HasCount(1, snapshot.HumanValidationItems);
+        Assert.IsEmpty(snapshot.HumanValidationItems);
         CollectionAssert.AreEquivalent(beforeAssessment, CaptureWorkspaceFiles(fixture.Root));
         Assert.AreEqual(contract.RequiredContractHash + "|frozen",
             StateClosureSeal.ReadContractAnchor("rc-doc-" + contract.Id));
