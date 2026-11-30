@@ -1,5 +1,7 @@
 # WinApp Migrate
 
+**Experiment M:** this branch exposes mechanical conversion, TODO status/record/discover, and development build/run/UI only. Machine acceptance, surface binding, and source/UIA diagnostics are not registered. The remaining code map describes the shared product implementation, not additional CLI capabilities in this profile; use the profile Skill and `--help`.
+
 WinApp Migrate moves existing Windows applications to WinUI 3 and the Windows
 App SDK through versioned migration pipelines. The current pipeline supports
 C# UWP applications. This repository contains the agent Skill, deterministic

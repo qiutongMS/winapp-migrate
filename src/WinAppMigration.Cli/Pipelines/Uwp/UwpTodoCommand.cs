@@ -10,16 +10,17 @@ namespace WinAppMigration.Cli.Pipelines.Uwp;
 
 internal sealed class UwpTodoCommand : Command
 {
+    private const string RepairReview =
+        "Review source-preserving implementation with uwp dev build/run/ui. Machine acceptance and source/UIA diagnostics are unavailable in this profile; verification remains not assessed.";
+
     public UwpTodoCommand(IWindowOwnerResolver? windowOwnerResolver = null)
         : base(
             "todo",
             "Assess implementation progress, preserve failure/evidence history, and record discovered migration work.")
     {
         windowOwnerResolver ??= WindowsWindowOwnerResolver.Instance;
-        Subcommands.Add(new AssessCommand(windowOwnerResolver));
         Subcommands.Add(new StatusCommand(windowOwnerResolver));
         Subcommands.Add(new RecordCommand());
-        Subcommands.Add(new BindSurfaceCommand());
         Subcommands.Add(new DiscoverCommand());
     }
 
@@ -79,6 +80,12 @@ internal sealed class UwpTodoCommand : Command
             {
                 var targetValue = result.GetValue(target)!;
                 var todos = await TodoExecutionService.StatusAsync(targetValue, token);
+                if (todos.Todos.PendingImplementation == 0)
+                {
+                    todos.Phase = "implementation-review";
+                    todos.CurrentAction = RepairReview;
+                    todos.NextCheckpoint = RepairReview;
+                }
                 Write(new
                 {
                     schemaVersion = "1.0",
@@ -167,10 +174,16 @@ internal sealed class UwpTodoCommand : Command
                         result.GetValue(retryCondition),
                         result.GetValue(evidence) ?? [],
                         token);
+                if (assessment.ImplementationStatus == "implemented")
+                {
+                    assessment.NextOperation = "review-implementation";
+                    assessment.NextCommand = RepairReview;
+                }
                 Write(assessment);
                 return 0;
             }));
         }
+
     }
 
     private sealed class DiscoverCommand : Command

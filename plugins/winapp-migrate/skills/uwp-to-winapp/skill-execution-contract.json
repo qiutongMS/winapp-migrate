@@ -38,7 +38,7 @@
         "ui"
       ],
       "allowHelp": true,
-      "reason": "Raw 'winapp {verb}' is not permitted in an active UWP migration workspace. Use 'winapp-migrate uwp dev ...' for target repair/build/debug, 'winapp-migrate uwp closure ...' for explicit machine acceptance, or 'winapp-migrate uwp source ...' for optional source diagnostics so process identity and evidence retain their declared scope."
+      "reason": "Raw 'winapp {verb}' is not permitted in an active UWP migration workspace. Use 'winapp-migrate uwp dev ...' for target repair/build/debug with recorded process identity. Machine acceptance and source/UIA diagnostics are unavailable in this profile."
     }
   ],
   "dynamicShellInvocationReason": "Dynamic shell invocation is not permitted in an active UWP migration workspace because the Skill execution contract cannot prove which executable will run. Invoke an approved executable by literal name or path.",
