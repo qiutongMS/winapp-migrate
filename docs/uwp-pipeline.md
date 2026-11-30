@@ -1,5 +1,7 @@
 # UWP pipeline reference
 
+**Experiment M:** this branch exposes mechanical migration, TODO bookkeeping, and development build/run/UI only. Machine acceptance, surface binding, and source/UIA diagnostics are unavailable. The following reference describes shared product internals, not commands available in this profile; the profile Skill and CLI help define the exposed workflow.
+
 This is the detailed command and evidence reference. Start with the
 [repository code guide](../README.md) for architecture, entrypoints, and
 developer commands. For the agent's migration procedure, read the
