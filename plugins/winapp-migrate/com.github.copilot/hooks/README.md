@@ -31,3 +31,4 @@ model read or understood Skill prose. Outcome correctness remains the
 migration closure's responsibility. A Skill that requires stronger isolation
 must also remove unrestricted mutation capabilities or run workers in a
 sandbox where only issued workspaces are writable.
+Concurrent session state access uses a bounded per-path mutex around reads and atomic writes. Contention does not relax policy checks; a timeout or state error remains fail-closed with its path and underlying error.

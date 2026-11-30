@@ -88,12 +88,15 @@ public sealed class PluginHookTests
     }
 
     [TestMethod]
-    public async Task Guard_ConcurrentToolsCanReplaceTheSameSessionState()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Guard_ConcurrentToolsCanReplaceTheSameSessionState(bool mixedReaders)
     {
         using var fixture = await HookFixture.CreateAsync();
         await fixture.InvokeAsync("winapp-migrate uwp todo status .");
-        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ =>
-            fixture.InvokeAsync("winapp-migrate uwp dev build .")));
+        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(index =>
+            fixture.InvokeAsync("winapp-migrate uwp dev build .",
+                cwd: mixedReaders && index % 2 == 0 ? fixture.Outside.FullName : fixture.Target.FullName)));
         foreach (var result in results)
         {
             Assert.AreEqual(0, result.ExitCode, result.Error);

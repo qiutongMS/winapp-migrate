@@ -465,11 +465,38 @@ if ([string]::IsNullOrWhiteSpace($sessionId) -or
 
 $statePath = Get-SessionStatePath $sessionId ([string] $contract.id)
 $migrationRoot = Find-ContractWorkspaceRoot $cwd $contract.workspace
-if ($null -ne $migrationRoot -and $null -ne $statePath) {
-    Save-SessionMigrationRoot $statePath $migrationRoot
-}
-elseif ($null -eq $migrationRoot -and $null -ne $statePath) {
-    $migrationRoot = Read-SessionMigrationRoot $statePath
+if ($null -ne $statePath) {
+    $mutex = $null
+    $locked = $false
+    try {
+        $identity = [System.IO.Path]::GetFullPath($statePath).ToUpperInvariant()
+        $hash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData(
+            [System.Text.Encoding]::UTF8.GetBytes($identity)))
+        $mutex = [System.Threading.Mutex]::new($false, "WinAppMigrate-SkillState-$hash")
+        try {
+            $locked = $mutex.WaitOne([TimeSpan]::FromSeconds(2))
+        }
+        catch [System.Threading.AbandonedMutexException] {
+            # WaitOne grants ownership when the previous holder exited.
+            $locked = $true
+        }
+        if (-not $locked) {
+            throw [System.TimeoutException]::new('Timed out waiting for concurrent Skill state access.')
+        }
+        if ($null -ne $migrationRoot) {
+            Save-SessionMigrationRoot $statePath $migrationRoot
+        }
+        else {
+            $migrationRoot = Read-SessionMigrationRoot $statePath
+        }
+    }
+    catch {
+        Stop-Hook "Cannot access the Skill execution session state at '$statePath': $($_.Exception.Message)"
+    }
+    finally {
+        if ($locked) { $mutex.ReleaseMutex() }
+        if ($null -ne $mutex) { $mutex.Dispose() }
+    }
 }
 if ($null -eq $migrationRoot) {
     Write-HookResult @{}
