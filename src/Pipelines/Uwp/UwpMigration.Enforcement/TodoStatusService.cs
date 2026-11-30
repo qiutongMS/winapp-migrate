@@ -20,7 +20,9 @@ internal static class TodoStatusService
         var pendingImplementation = required.Where(assessment =>
             assessment.ImplementationStatus == "pending").ToArray();
         var handoffs = required.SelectMany(assessment => assessment.HumanValidationItems).ToList();
+        var bookkeeping = assessments.All(assessment => assessment.VerificationStatus == "not-assessed");
         var phase = pendingImplementation.Length > 0 ? "implementation" :
+            bookkeeping ? "acceptance" :
             required.Any(assessment => assessment.VerificationStatus == "failed") ? "repair" :
             required.Any(assessment => assessment.VerificationStatus == "pending") ? "verification" :
             handoffs.Count > 0 ? "human-handoff" : "complete";
@@ -54,7 +56,9 @@ internal static class TodoStatusService
             TotalAttempts = progress.Todos.Sum(todo => todo.Attempt),
             CurrentAction = current?.NextCommand ??
                 "Reuse current project/surface evidence and finalize; machine verification does not prove business behavior.",
-            NextCheckpoint = frontier.FirstOrDefault() is { } surfaceId
+            NextCheckpoint = pendingImplementation.Length > 0 ? "Complete a round of TODO implementation using normal development tools." :
+                bookkeeping ? "Prepare the source surface inventory and start explicit machine acceptance." :
+                frontier.FirstOrDefault() is { } surfaceId
                 ? $"Record current product evidence for required surface '{surfaceId}'."
                 : handoffs.Count > 0
                     ? "Hand off validation outside machine-verifiable project and UI surface scope."

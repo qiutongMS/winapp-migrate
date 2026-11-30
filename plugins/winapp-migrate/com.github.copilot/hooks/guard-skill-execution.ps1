@@ -191,7 +191,10 @@ function Save-SessionMigrationRoot {
             migrationRoot = $MigrationRoot
         } | ConvertTo-Json -Compress |
             Set-Content -LiteralPath $temporary -Encoding utf8NoBOM
-        Move-Item -LiteralPath $temporary -Destination $Path -Force
+        [System.IO.File]::Move($temporary, $Path, $true)
+    }
+    catch {
+        Stop-Hook "Cannot persist the Skill execution session state at '$Path': $($_.Exception.Message)"
     }
     finally {
         if (Test-Path -LiteralPath $temporary) {

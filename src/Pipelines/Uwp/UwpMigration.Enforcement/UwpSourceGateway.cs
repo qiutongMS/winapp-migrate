@@ -625,12 +625,6 @@ public sealed class UwpSourceGateway
             $"{workspace.GatewayRoot}/current-probe.json",
             probe,
             cancellationToken);
-        if (commandName == "inspect" && arguments.Contains("--json") && windowHandle is not null &&
-            result.ExitCode == 0 && !result.InfrastructureFailure)
-            await SurfaceComparisonArtifacts.CaptureAsync(
-                workspace.Target, _processRunner, _windowOwnerResolver, winAppExecutable,
-                windowHandle.Value, directory, stdoutPath, "source", null,
-                workspace.SourceFingerprint, launch?.Id, cancellationToken);
         return probe;
     }
 
@@ -681,44 +675,8 @@ public sealed class UwpSourceGateway
             cancellationToken);
         try
         {
-            var (persisted, persistedError) =
-                await EnforcementStore.TryLoadAsync<EnforcementSnapshot>(
-                    target,
-                    EnforcementStore.StatePath,
-                    cancellationToken);
-            if (persistedError is not null)
-                throw new InvalidDataException(persistedError);
-            var (progress, progressError) =
-                await WorkflowPersistence.LoadAsync(
-                    target, false, DateTimeOffset.UtcNow, cancellationToken);
-            if (progressError is not null)
-                throw new InvalidDataException(progressError);
-            if (!WorkflowOperationAuthentication.VerifyAnchored(target, progress?.Operations ?? []))
-                throw new InvalidDataException("Workflow operation provenance is missing or invalid.");
-            var dispositions = new[] { persisted?.Disposition, progress?.Disposition };
-            foreach (var disposition in dispositions)
-            {
-                var dispositionError = WorkflowValidation.DispositionError(disposition);
-                if (dispositionError is not null)
-                    throw new InvalidDataException(dispositionError);
-            }
-            var terminal = dispositions.FirstOrDefault(item => item is { Terminal: true } && item.Kind != "complete") ??
-                dispositions.FirstOrDefault(item => item is { Terminal: true });
-            if (terminal is not null)
-            {
-                var previousFingerprint = persisted?.TargetFingerprint ??
-                    progress?.Operations.LastOrDefault()?.TargetFingerprint;
-                if (terminal.Kind != "complete" || previousFingerprint is null ||
-                    previousFingerprint == await TargetFingerprint.ComputeAsync(target, cancellationToken))
-                    throw new InvalidDataException(
-                        "Source operations are not permitted after a terminal closure disposition.");
-            }
-
-            var files = await UwpWorkspaceStore.LoadAsync(target, cancellationToken);
+            var files = await UwpWorkspaceStore.LoadReportAsync(target, cancellationToken);
             var report = files.Report;
-            if (files.StatePlan is null || files.StatePlanError is not null)
-                throw new InvalidDataException(files.StatePlanError ?? "Seal the immutable surface inventory before source discovery.");
-            UwpEnforcementWorkspacePreparation.FreezeContract(files);
 
             var sourceRootValue = Path.IsPathFullyQualified(report.Source.Root)
                 ? report.Source.Root

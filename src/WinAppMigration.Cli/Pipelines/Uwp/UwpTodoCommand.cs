@@ -71,31 +71,21 @@ internal sealed class UwpTodoCommand : Command
         internal StatusCommand(IWindowOwnerResolver windowOwnerResolver)
             : base(
                 "status",
-                "Emit implementation progress, current scoped project/surface verification, and human handoff items.")
+                "Emit lightweight implementation bookkeeping and pending work without running acceptance checks.")
         {
             var target = TargetArgument();
             Arguments.Add(target);
             SetAction((result, token) => InvokeGuardedAsync(async () =>
             {
                 var targetValue = result.GetValue(target)!;
-                var (closure, todos) = await UwpEnforcementRunner.StatusAsync(
-                    targetValue,
-                    windowOwnerResolver,
-                    token);
+                var todos = await TodoExecutionService.StatusAsync(targetValue, token);
                 Write(new
                 {
                     schemaVersion = "1.0",
-                    closure.GeneratedAt,
-                    closure.Phase,
-                    closure.Stage,
-                    closure.Status,
-                    closure.Telemetry,
-                    lastObservedAt = closure.Workflow?.LastObservedAt,
-                    closure.Frontier,
-                    closure.Disposition,
+                    generatedAt = DateTimeOffset.UtcNow,
+                    todos.Phase,
                     todoProgress = todos,
-                    currentAction =
-                        closure.Frontier?.Reason ?? todos.CurrentAction
+                    currentAction = todos.CurrentAction
                 });
                 return 0;
             }));
@@ -107,7 +97,7 @@ internal sealed class UwpTodoCommand : Command
         internal AssessCommand(IWindowOwnerResolver windowOwnerResolver)
             : base(
                 "assess",
-                "Emit implementation progress for one TODO, or all TODOs when no ID is supplied.")
+                "Explicitly assess current project/surface checks and diagnostic or human obligations for one TODO, or all TODOs.")
         {
             var target = TargetArgument();
             var todoId = new Argument<string?>("todo-id")

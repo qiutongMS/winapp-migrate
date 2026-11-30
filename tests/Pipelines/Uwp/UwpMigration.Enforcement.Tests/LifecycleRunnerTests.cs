@@ -39,8 +39,8 @@ public sealed partial class RunnerAcceptanceTests
         Assert.AreEqual("passed", saved.Status);
         Assert.AreEqual("complete", saved.Disposition?.Kind);
         Assert.AreEqual(progress, await File.ReadAllTextAsync(fixture.Path(EnforcementStore.ProgressPath)));
-        await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
-            runner.DiagnoseAsync(fixture.Root, new UwpEnforcementOptions()));
+        await new UwpEnforcementRunner(new FakeProcessRunner(new EnforcementProcessResult(0, "debug", "")))
+            .DiagnoseAsync(fixture.Root, new UwpEnforcementOptions());
         Assert.AreEqual("passed", (await fixture.LoadAsync<EnforcementSnapshot>(EnforcementStore.StatePath)).Status);
         Assert.AreEqual("passed", (await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared)).Status);
         Assert.AreEqual(callCount, process.CallCount);
@@ -114,8 +114,6 @@ public sealed partial class RunnerAcceptanceTests
         var expectedStatus = kind == "complete" ? "passed" : "blocked";
         Assert.AreEqual(expectedStatus, rejected.Status);
         Assert.AreEqual(expected, JsonSerializer.Serialize(rejected.Disposition, EnforcementStore.JsonOptions));
-        await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
-            runner.DiagnoseAsync(fixture.Root, new UwpEnforcementOptions()));
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
             runner.InvokeUiAsync(fixture.Root, "winapp", ["list"], [".migration-evidence/terminal.txt"]));
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>

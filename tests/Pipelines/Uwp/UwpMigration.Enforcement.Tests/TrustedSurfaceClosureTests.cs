@@ -235,7 +235,7 @@ public sealed partial class RunnerAcceptanceTests
             Assert.AreNotEqual(
                 "complete",
                 assessed.Disposition?.Kind);
-            Assert.AreEqual(SurfaceVerificationResult.Verified, assessed.StateVerifications.Single().Result);
+            Assert.AreEqual(SurfaceVerificationResult.Reachable, assessed.StateVerifications.Single().Result);
             Assert.AreEqual("blocked", assessed.Gates.Single(gate => gate.Id == "canonical-replay").Status);
         }
     }

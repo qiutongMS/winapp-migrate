@@ -16,6 +16,7 @@ public sealed record StateEvidenceHash(
 public static class SurfaceVerificationResult
 {
     public const string Pending = "not-run";
+    public const string Reachable = "surface-reachable";
     public const string Verified = "surface-parity-verified";
     public const string Mismatch = "surface-mismatch";
     public const string Unreachable = "surface-unreachable";
@@ -33,6 +34,9 @@ public sealed class StateClosureAttestation
     public StateObservation? Source { get; set; }
     [JsonPropertyName("comparisonRules")]
     public string? ComparisonRules { get; set; }
+    [JsonPropertyName("targetRules")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetRules { get; set; }
     [JsonPropertyName("requiredContractHash")]
     public string RequiredContractHash { get; set; } = string.Empty;
     [JsonPropertyName("selectorBindingHash")]
@@ -89,6 +93,7 @@ public sealed class StateClosureAttestation
 
 public static class StateClosureProtocol
 {
+    private const string TargetRulesIdentity = "target-reachability:1";
     private static string ProofAnchorName(DirectoryInfo root, string stateId) =>
         "sp-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             Path.GetFullPath(root.FullName).ToUpperInvariant() + "\n" + stateId)))[..32];
@@ -114,7 +119,8 @@ public static class StateClosureProtocol
                 Read<StateClosureAttestation>(
                     root,
                     state.Target.Attestation);
-            return StateClosureSeal.Verify(proof) &&
+            return proof.SchemaVersion == "4.0" && proof.TargetRules == TargetRulesIdentity &&
+                StateClosureSeal.Verify(proof) &&
                 proof.CheckIds.Contains(SurfaceCheckIds.TargetReachable, StringComparer.Ordinal) &&
                 proof.StateId == state.Id &&
                 proof.RequiredContractHash ==
@@ -132,11 +138,6 @@ public static class StateClosureProtocol
                 proof.Evidence.SequenceEqual(
                     state.Target.Evidence,
                     StringComparer.Ordinal) &&
-                proof.SourceEvidenceHashes.SequenceEqual(
-                    state.Source.Evidence.Select(path =>
-                        new StateEvidenceHash(
-                            path,
-                            FileHash(root, path)))) &&
                 proof.TargetEvidenceHashes.SequenceEqual(
                     state.Target.Evidence.Select(path =>
                         new StateEvidenceHash(
@@ -170,7 +171,8 @@ public static class StateClosureProtocol
         DirectoryInfo root,
         MigrationState state)
     {
-        SourceNavigationContracts.Require(root, state);
+        if (RequiredStateContracts.UsesSourceNavigation(root))
+            SourceNavigationContracts.ValidateNavigation(state, requireSource: false);
         var contract = new MigrationState
         {
             Id = state.Id,
@@ -184,19 +186,14 @@ public static class StateClosureProtocol
             FeaturePaths = state.FeaturePaths,
             TargetIdentity = state.TargetIdentity,
             Verification = state.Verification,
-            Source = state.Source,
+            Source = new StateObservation { Status = "not-run" },
             Target = new StateObservation { Status = "not-run" },
             Comparison = new StateComparison { Status = "not-run" }
         };
         return HashText(
             JsonSerializer.Serialize(
                 contract,
-                EnforcementStore.JsonOptions) +
-            "\n" +
-            string.Join(
-                "\n",
-                state.Source.Evidence.Select(path =>
-                    FileHash(root, path))));
+                EnforcementStore.JsonOptions));
     }
 
     public static StateClosureAttestation Derive(
@@ -251,8 +248,8 @@ public static class StateClosureProtocol
 
         var attestation = Derive(root, state, replay, probePaths, now, windowOwnerResolver);
         await CanonicalAttestationTrust.ArchiveCurrentAsync(root, replay, cancellationToken);
-        attestation.SchemaVersion = "3.0";
-        attestation.ComparisonRules = SurfaceTreeComparison.RulesIdentity;
+        attestation.SchemaVersion = "4.0";
+        attestation.TargetRules = TargetRulesIdentity;
         StateClosureSeal.Sign(attestation);
         await EnforcementStore.WriteAtomicAsync(root, path, attestation, cancellationToken);
         StateClosureSeal.WriteContractAnchor(ProofAnchorName(root, state.Id), FileHash(root, path));
@@ -265,9 +262,6 @@ public static class StateClosureProtocol
         state.Target.Attestation = path;
         state.Target.Evidence = attestation.Evidence;
         state.Target.TreeEvidence = attestation.TargetTreeEvidence;
-        state.Comparison.Status = verified ? "verified" :
-            attestation.Result == SurfaceVerificationResult.Mismatch ? "failed" : "unverified";
-        state.Comparison.Reason = state.Target.Reason;
         return attestation;
     }
 
@@ -523,43 +517,18 @@ public static class StateClosureProtocol
             issues.Add($"Surface {state.Id} destination was not identified. {identityReason}");
             reachable = false;
         }
-        var sourceVerified = !RequiredStateContracts.UsesSourceNavigation(root) ||
-            SourceNavigationContracts.Require(root, state) is not null;
-        var comparison = targetTree is null
-            ? new SurfaceTreeComparisonResult(
-                false,
-                false,
-                "No target UIA tree was captured.")
-            : !sourceVerified || state.Source.Status != "captured" || state.Source.TreeEvidence is null ||
-                !state.Source.Evidence.Contains(state.Source.TreeEvidence, StringComparer.Ordinal)
-            ? new SurfaceTreeComparisonResult(false, false,
-                "No complete captured source UIA tree is available; comparison remains an optional review item.")
-            : SurfaceTreeComparison.Compare(
-                root,
-                state.Source.TreeEvidence!,
-                targetTree);
-        if (reachable && !comparison.Matches)
-            issues.Add(comparison.Reason);
-
         var result = !targetTreeValid
             ? SurfaceVerificationResult.HumanValidationRequired
             : !reachable
                 ? SurfaceVerificationResult.Unreachable
-                : !comparison.Comparable && !comparison.HasApplicationDifferences
-                    ? SurfaceVerificationResult.HumanValidationRequired
-                    : !comparison.Matches
-                        ? SurfaceVerificationResult.Mismatch
-                        : SurfaceVerificationResult.Verified;
+                : SurfaceVerificationResult.Reachable;
         var checkIds = new List<string>();
         if (reachable)
             checkIds.Add(SurfaceCheckIds.TargetReachable);
-        if (result == SurfaceVerificationResult.Verified)
-            checkIds.Add(SurfaceCheckIds.StructureMatch);
 
         return new StateClosureAttestation
         {
             Navigation = state.Verification,
-            Source = state.Source,
             StateId = state.Id,
             StateContractFingerprint = fingerprint,
             RequiredContractHash = requiredHash,
@@ -578,7 +547,6 @@ public static class StateClosureProtocol
                 .ToList(),
             VerifiedSteps = navigation,
             Issues = issues,
-            ComparisonDiagnostics = comparison.Diagnostics.Count == 0 ? null : comparison.Diagnostics,
             TargetFingerprint = replay.TargetFingerprint,
             ReplayAttestationId = replay.Id,
             RecordedAt = now,
@@ -586,11 +554,6 @@ public static class StateClosureProtocol
             CheckIds = checkIds,
             TargetTreeEvidence = targetTree,
             Evidence = evidence,
-            SourceEvidenceHashes = state.Source.Evidence
-                .Select(path => new StateEvidenceHash(
-                    path,
-                    FileHash(root, path)))
-                .ToList(),
             TargetEvidenceHashes = evidence
                 .Select(path => new StateEvidenceHash(
                     path,
@@ -787,7 +750,7 @@ public static class StateClosureProtocol
                 throw new InvalidDataException(
                     $"Surface {state.Id} requires a product-generated surface closure attestation; use closure record-surface.");
             }
-            foreach (var path in state.Source.Evidence.Concat(state.Target.Evidence))
+            foreach (var path in state.Target.Evidence)
             {
                 var fullPath = Resolve(root, path);
                 if (!File.Exists(fullPath))
@@ -810,13 +773,13 @@ public static class StateClosureProtocol
                 throw new InvalidDataException(
                     "Surface closure attestation integrity seal is missing or invalid.");
             var recordedReplay = replay;
-            var durable = attestation.SchemaVersion == "3.0";
+            var durable = attestation.SchemaVersion == "4.0";
             if (durable)
             {
-                if (attestation.ComparisonRules != SurfaceTreeComparison.RulesIdentity ||
+                if (attestation.TargetRules != TargetRulesIdentity ||
                     StateClosureSeal.ReadContractAnchor(ProofAnchorName(root, state.Id)) !=
                         FileHash(root, state.Target.Attestation))
-                    throw new InvalidDataException("Surface proof was not committed by record-surface, was modified, or uses a different comparison build.");
+                    throw new InvalidDataException("Surface proof was not committed by record-surface, was modified, or uses different target validation rules.");
                 recordedReplay = Read<ReplayAttestation>(
                     root, CanonicalAttestationTrust.ReplayArchivePath(attestation.ReplayAttestationId));
             }
@@ -828,7 +791,7 @@ public static class StateClosureProtocol
                 now,
                 windowOwnerResolver ?? WindowsWindowOwnerResolver.Instance,
                 durable ? replay : null);
-            if (attestation.SchemaVersion is not ("2.0" or "3.0") ||
+            if (attestation.SchemaVersion != "4.0" ||
                 attestation.Producer !=
                     MigrationArtifactClass.Producer ||
                 attestation.ArtifactClass !=
@@ -874,8 +837,6 @@ public static class StateClosureProtocol
                 throw new InvalidDataException(
                     $"Surface {state.Id} closure attestation is stale or modified.");
             }
-            var verified =
-                derived.Result == SurfaceVerificationResult.Verified;
             var reachable = derived.CheckIds.Contains(
                 SurfaceCheckIds.TargetReachable,
                 StringComparer.Ordinal);
@@ -884,17 +845,10 @@ public static class StateClosureProtocol
                 derived.Result == SurfaceVerificationResult.Unreachable
                     ? "failed"
                     : "unverified";
-            var expectedComparison =
-                verified ? "verified" :
-                derived.Result == SurfaceVerificationResult.Mismatch
-                    ? "failed"
-                    : "unverified";
             if (state.Target.VerificationLevel !=
                     derived.VerificationLevel ||
                 state.Target.Status != expectedTarget ||
-                state.Target.TreeEvidence !=
-                    derived.TargetTreeEvidence ||
-                state.Comparison.Status != expectedComparison)
+                state.Target.TreeEvidence != derived.TargetTreeEvidence)
             {
                 throw new InvalidDataException(
                     "Surface observation status does not match product derivation.");

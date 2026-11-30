@@ -29,6 +29,9 @@ winapp-migrate CLI
   acceptance by writing a successful status or a final response.
 - **Mechanical conversion** inventories source files, transforms known C#/XAML
   patterns, reconciles project items, and reports remaining migration TODOs.
+- **Repair first** uses lightweight TODO status/record and `uwp dev build/run/ui`.
+  No acceptance plan, source capture, surface binding, or global assessment is
+  required to implement, build, launch, or debug a repair.
 - **The UWP gateways** build the classic UWP source through Visual Studio
   MSBuild and collect source/target observations through WinApp CLI.
 - **Shared enforcement** authenticates evidence, derives current surface
@@ -78,14 +81,17 @@ class name.
 ## Follow a command through the code
 
 Every command starts at `Program.cs` and is registered by `UwpCommand`.
-These are the four useful paths to learn first:
+The default flow is mechanical conversion -> TODO repair -> explicit machine
+acceptance -> concrete feedback and repair. Source/UIA comparisons are optional
+diagnostics, not preparation before repair.
 
 | Command family | Main path | Result to inspect |
 | --- | --- | --- |
 | `uwp create`, `verify`, `decide-project-item` | [MigrateCommand](src/WinAppMigration.Cli/Pipelines/Uwp/MigrateCommand.cs) / [MigrateVerifyCommand](src/WinAppMigration.Cli/Pipelines/Uwp/MigrateVerifyCommand.cs) / [MigrateProjectItemDecisionCommand](src/WinAppMigration.Cli/Pipelines/Uwp/MigrateProjectItemDecisionCommand.cs) -> mechanical engine and verification | Target files and `migration-report.json` |
 | `uwp source` | [UwpSourceCommand](src/WinAppMigration.Cli/Pipelines/Uwp/UwpSourceCommand.cs) -> source gateway; inventory uses `UwpEnforcementRunner` and `SourceSurfaceInventory` | Source launch/capture receipts under the report-declared source evidence root |
+| `uwp dev` | [UwpDevCommand](src/WinAppMigration.Cli/Pipelines/Uwp/UwpDevCommand.cs) -> [UwpDevelopmentRunner](src/Pipelines/Uwp/UwpMigration.Enforcement/UwpDevelopmentRunner.cs) | Diagnostic logs and launch ownership, never canonical acceptance |
 | `uwp closure` | [UwpEnforceCommand](src/WinAppMigration.Cli/Pipelines/Uwp/UwpEnforceCommand.cs) -> `UwpEnforcementRunner` -> shared assessment and surface proof | `.migration-evidence/enforcement/state.json`, build/replay attestations, surface results, and synchronized report |
-| `uwp todo` | [UwpTodoCommand](src/WinAppMigration.Cli/Pipelines/Uwp/UwpTodoCommand.cs) -> `TodoExecutionService` and current closure assessment | Implementation history, scoped verification, and human handoffs |
+| `uwp todo` | [UwpTodoCommand](src/WinAppMigration.Cli/Pipelines/Uwp/UwpTodoCommand.cs) -> `TodoExecutionService`; only explicit `assess` runs current checks | Lightweight implementation history; separately requested scoped verification |
 
 `closure attest` obtains an analyzer-enabled canonical build and launch.
 `source capture` and `closure capture` collect observations; `bind-source`
@@ -102,8 +108,9 @@ Inspect these artifacts when debugging:
   source, navigation, target, and comparison definitions.
 - `.migration-evidence/enforcement/`: current snapshot, progress, canonical
   build/replay artifacts, and authenticated operation history.
-- `.migration-evidence/comparison/index.html`: diagnostic screenshot/UIA
-  comparison, including explicitly labeled matching historical images.
+- `.migration-evidence/development/`: ordinary build/run/UI diagnostic logs.
+- `.migration-evidence/comparison/result-*.json`: explicitly requested
+  caller-selected tree comparison, not target acceptance.
 
 Do not repair verification by editing generated status strings or signing
 replacement evidence. Fix the app, capture inputs, or responsible code and

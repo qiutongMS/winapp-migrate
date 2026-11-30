@@ -56,7 +56,7 @@ public sealed partial class RunnerAcceptanceTests
         if (reachable)
         {
             Assert.AreEqual("passed", completed.Status);
-            Assert.AreEqual(SurfaceVerificationResult.HumanValidationRequired,
+            Assert.AreEqual(SurfaceVerificationResult.Reachable,
                 completed.StateVerifications.Single(state => state.Id == "settings").Result);
         }
     }

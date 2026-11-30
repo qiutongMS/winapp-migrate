@@ -213,7 +213,7 @@ public sealed partial class RunnerAcceptanceTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task Attribution_CategoryOperationIntentSurvivesProgressChangeAndLedgerRecovery(bool changeDuringOperation)
+    public async Task Attribution_DevelopmentDoesNotInventCanonicalIntentDuringProgressChanges(bool changeDuringOperation)
     {
         using var fixture = await AttributionFixtureAsync();
         var before = await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
@@ -225,25 +225,19 @@ public sealed partial class RunnerAcceptanceTests
 
         var diagnostic = await runner.DiagnoseAsync(fixture.Root, new UwpEnforcementOptions());
 
-        Assert.AreEqual("category-selection", diagnostic.StateId);
-        Assert.AreEqual("category-slice", diagnostic.SliceId);
-        Assert.IsNotNull(diagnostic.OperationId);
-        Assert.IsTrue(StateClosureSeal.Verify(diagnostic));
+        Assert.IsNull(diagnostic.StateId);
+        Assert.IsNull(diagnostic.SliceId);
+        Assert.IsNull(diagnostic.OperationId);
+        Assert.IsFalse(StateClosureSeal.Verify(diagnostic));
         var progress = await fixture.LoadAsync<WorkflowProgress>(EnforcementStore.ProgressPath);
-        var operation = progress.Operations.Single(item => item.Id == diagnostic.OperationId);
-        Assert.AreEqual("category-selection", operation.StateId);
-        Assert.AreEqual("category-slice", operation.IntendedSliceId);
+        Assert.IsFalse(progress.Operations.Any(item => item.Kind == WorkflowOperation.DiagnosticRun));
         File.Delete(fixture.Path(EnforcementStore.AttemptLedgerPath));
         await SetStaleActiveTupleAsync(fixture);
 
         var recovered = await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
 
-        var failure = (await fixture.LoadAsync<AttemptLedger>(EnforcementStore.AttemptLedgerPath)).Attempts.Single();
-        Assert.AreEqual("category-selection", failure.StateId);
-        Assert.AreEqual("category-slice", failure.SliceId);
-        Assert.AreEqual(diagnostic.OperationId, failure.OperationId);
-        Assert.AreEqual("category-selection", recovered.Frontier!.Id);
-        Assert.AreEqual("category-slice", recovered.Frontier.SliceId);
+        Assert.IsFalse(File.Exists(fixture.Path(EnforcementStore.AttemptLedgerPath)));
+        Assert.AreEqual("category-slice", recovered.ActiveSlice);
         var plan = await fixture.LoadAsync<StatePlanDocument>(ClosurePlan);
         Assert.IsTrue(StateClosureProtocol.HasHistoricalReachability(fixture.Root, plan.States[0]));
     }

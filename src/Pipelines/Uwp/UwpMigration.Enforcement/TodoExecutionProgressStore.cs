@@ -8,6 +8,14 @@ namespace UwpMigration.Enforcement;
 
 internal static class TodoExecutionProgressStore
 {
+    internal static async Task<TodoExecutionContext> LoadBookkeepingAsync(
+        DirectoryInfo target, CancellationToken cancellationToken)
+    {
+        var files = await UwpWorkspaceStore.LoadReportAsync(target, cancellationToken);
+        return new(files.Report, null, null, null,
+            await LoadProgressAsync(files.Target, cancellationToken));
+    }
+
     internal static async Task<TodoExecutionContext> LoadAsync(
         DirectoryInfo target,
         CancellationToken cancellationToken)

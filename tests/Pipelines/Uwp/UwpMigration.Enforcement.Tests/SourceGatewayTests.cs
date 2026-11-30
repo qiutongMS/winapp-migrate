@@ -15,6 +15,20 @@ namespace UwpMigration.Enforcement.Tests;
 public sealed partial class SourceGatewayTests
 {
     [TestMethod]
+    public async Task Run_AndCaptureIgnoreMalformedTargetAcceptanceState()
+    {
+        using var fixture = await SourceFixture.CreateAsync();
+        await EnforcementStore.WriteTextAtomicAsync(fixture.Target, ".migration-evidence/state-plan.json", "{");
+        await EnforcementStore.WriteTextAtomicAsync(fixture.Target, EnforcementStore.ProgressPath, "{");
+        var gateway = CreateGateway(LaunchedProcess(new EnforcementProcessResult(
+            0, """{"nodes":[{"type":"Window","name":"Source"}]}""", "")), fixture);
+        var run = await gateway.RunAsync(fixture.Target, TestOptions());
+        var probe = await gateway.CaptureAsync(fixture.Target, "winapp", ["inspect", "-w", "20", "--json"]);
+        Assert.AreEqual(run.Id, probe.SourceRunAttestationId);
+        Assert.AreEqual("{", await File.ReadAllTextAsync(fixture.Resolve(EnforcementStore.ProgressPath)));
+    }
+
+    [TestMethod]
     public async Task Run_UsesRecordedProjectAndAuthorizesOnlyNewSourceWindows()
     {
         using var fixture = await SourceFixture.CreateAsync();
@@ -279,13 +293,9 @@ public sealed partial class SourceGatewayTests
                 : new[] { "ui", "inspect", "-w", "20", "--json", "--depth", "30" },
             process.Calls[3]);
         CollectionAssert.AreEqual(new[] { "winapp" }.Concat(process.Calls[3]).ToArray(), probe.Command);
-        Assert.HasCount(1, process.ScreenshotCalls);
-        var image = process.ScreenshotCalls.Single()[^1];
-        Assert.IsTrue(File.Exists(image));
-        using var receipt = JsonDocument.Parse(await File.ReadAllTextAsync(
-            Path.Combine(Path.GetDirectoryName(fixture.Resolve(probe.ArtifactPath))!, "comparison-capture.json")));
-        Assert.AreEqual("saved", receipt.RootElement.GetProperty("status").GetString());
-        Assert.AreEqual(run.Id, receipt.RootElement.GetProperty("runId").GetString());
+        Assert.IsEmpty(process.ScreenshotCalls);
+        Assert.IsFalse(File.Exists(Path.Combine(
+            Path.GetDirectoryName(fixture.Resolve(probe.ArtifactPath))!, "comparison-capture.json")));
     }
 
     [TestMethod]

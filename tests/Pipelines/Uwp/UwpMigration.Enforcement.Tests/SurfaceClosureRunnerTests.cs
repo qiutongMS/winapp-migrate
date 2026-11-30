@@ -102,12 +102,12 @@ public sealed partial class RunnerAcceptanceTests
         Assert.AreEqual("passed", synchronized.Gates.Single(gate => gate.Id == "state-closure").Status);
         Assert.AreEqual("passed", synchronized.Gates.Single(gate => gate.Id == "report-closure").Status);
         Assert.AreEqual(
-            unsupportedHost ? SurfaceVerificationResult.HumanValidationRequired : SurfaceVerificationResult.Mismatch,
+            SurfaceVerificationResult.Reachable,
             synchronized.StateVerifications.Single().Result);
         var report = await fixture.LoadReportAsync();
         Assert.AreEqual("captured", report.Validation.SourceBaseline.Status);
         Assert.AreEqual("passed", report.Validation.TargetReplay.Status);
-        Assert.AreEqual(unsupportedHost ? "unverified" : "failed", report.Validation.ParityStatus);
+        Assert.AreEqual("unverified", report.Validation.ParityStatus);
         Assert.AreEqual(tree, await File.ReadAllTextAsync(fixture.Path(probe.StandardOutputPath)));
 
     }
@@ -118,7 +118,7 @@ public sealed partial class RunnerAcceptanceTests
         using var fixture = await CreateCampaignFixtureAsync(2);
         await fixture.RunTargetAsync();
         var first = await CaptureCampaignSurfaceAsync(fixture, "state-1", ClosureTree);
-        Assert.AreEqual(SurfaceVerificationResult.Verified,
+        Assert.AreEqual(SurfaceVerificationResult.Reachable,
             first.StateVerifications.Single(item => item.Id == "state-1").Result);
         var firstReplay = first.Replay!.Id;
         var resolver = new TestWindowOwnerResolver(5252,
@@ -128,10 +128,10 @@ public sealed partial class RunnerAcceptanceTests
             windowOwnerResolver: resolver);
         var relaunched = await replayRunner.RunAsync(fixture.Root, new UwpEnforcementOptions { ForceReplay = true });
         Assert.AreNotEqual(firstReplay, relaunched.Replay!.Id);
-        Assert.AreEqual(SurfaceVerificationResult.Verified,
+        Assert.AreEqual(SurfaceVerificationResult.Reachable,
             relaunched.StateVerifications.Single(item => item.Id == "state-1").Result);
         var second = await CaptureCampaignSurfaceAsync(fixture, "state-2", ClosureTree, resolver);
-        Assert.IsTrue(second.StateVerifications.All(item => item.Result == SurfaceVerificationResult.Verified));
+        Assert.IsTrue(second.StateVerifications.All(item => item.Result == SurfaceVerificationResult.Reachable));
         var observedAgain = await UwpEnforcementRunner.AssessAsync(fixture.Root, resolver);
         var completed = await UwpEnforcementRunner.SynchronizeReportAsync(fixture.Root, resolver);
         Assert.AreEqual("complete", completed.Disposition?.Kind,
@@ -160,7 +160,7 @@ public sealed partial class RunnerAcceptanceTests
             "children":[{"type":"Text","name":"Ready"}]}]}]}]}
             """;
         var recorded = await CaptureCampaignSurfaceAsync(fixture, "state-2", unsupported);
-        Assert.AreEqual(SurfaceVerificationResult.HumanValidationRequired,
+        Assert.AreEqual(SurfaceVerificationResult.Reachable,
             recorded.StateVerifications.Single(item => item.Id == "state-2").Result);
         var synchronized = await UwpEnforcementRunner.SynchronizeReportAsync(fixture.Root, TestWindowOwnerResolver.Shared);
         Assert.AreEqual("passed", synchronized.Gates.Single(gate => gate.Id == "report-sync").Status);
@@ -168,7 +168,7 @@ public sealed partial class RunnerAcceptanceTests
         CollectionAssert.AreEquivalent(new[] { "state-3", "state-4" }, synchronized.Completion.ActionableSurfaceIds.ToArray());
         Assert.IsEmpty(synchronized.Completion.ToolBlockedSurfaceIds);
         var report = await fixture.LoadReportAsync();
-        Assert.AreEqual("partial", report.Validation.ParityStatus);
+        Assert.AreEqual("unverified", report.Validation.ParityStatus);
         CollectionAssert.AreEqual(new[] { "passed", "passed", "unverified", "not-run" },
             report.Validation.TargetReplay.States.Select(state => state.Status).ToArray());
         Assert.IsFalse(File.Exists(fixture.Path(".migration-evidence/target/state-3-ui.json")));
@@ -181,7 +181,7 @@ public sealed partial class RunnerAcceptanceTests
     [DataRow("archive")]
     [DataRow("raw-output")]
     [DataRow("source")]
-    [DataRow("rules")]
+    [DataRow("target-rules")]
     [DataRow("inputs")]
     [DataRow("target")]
     public async Task SurfaceClosure_CampaignRejectsChangedOrUntrustedEvidence(string change)
@@ -196,10 +196,13 @@ public sealed partial class RunnerAcceptanceTests
         else if (change == "raw-output")
             await File.AppendAllTextAsync(fixture.Path(proof.TargetTreeEvidence!), " ");
         else if (change == "source")
-            await File.AppendAllTextAsync(fixture.Path(proof.SourceEvidenceHashes[0].Path), " ");
-        else if (change == "rules")
         {
-            proof.ComparisonRules = "another-comparison-build";
+            var plan = await fixture.LoadAsync<StatePlanDocument>(ClosurePlan);
+            await File.AppendAllTextAsync(fixture.Path(plan.States[0].Source.TreeEvidence!), " ");
+        }
+        else if (change == "target-rules")
+        {
+            proof.TargetRules = "another-target-validator";
             StateClosureSeal.Sign(proof);
             await EnforcementStore.WriteAtomicAsync(fixture.Root, path, proof);
         }
@@ -211,6 +214,11 @@ public sealed partial class RunnerAcceptanceTests
         else
             await File.AppendAllTextAsync(fixture.Path("MainPage.xaml"), "\n");
         var assessed = await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
+        if (change == "source")
+        {
+            Assert.IsTrue(assessed.StateVerifications.Single(item => item.Id == "state-1").IsReachable);
+            return;
+        }
         Assert.AreEqual("unverified", assessed.StateVerifications.Single(item => item.Id == "state-1").Level);
         Assert.AreNotEqual("passed", assessed.Gates.Single(gate => gate.Id == "state-closure").Status);
     }
@@ -230,9 +238,13 @@ public sealed partial class RunnerAcceptanceTests
         using var fixture = await CreateCampaignFixtureAsync(1, source.ToJsonString());
         await fixture.RunTargetAsync();
         var recorded = await CaptureCampaignSurfaceAsync(fixture, "state-1", target.ToJsonString());
-        Assert.AreEqual(applicationDifference ? SurfaceVerificationResult.Mismatch : SurfaceVerificationResult.HumanValidationRequired,
+        Assert.AreEqual(SurfaceVerificationResult.Reachable,
             recorded.StateVerifications.Single().Result);
-        Assert.IsTrue(recorded.HumanValidationItems.Any(item => item.StateId == "state-1"));
+        var plan = await fixture.LoadAsync<StatePlanDocument>(ClosurePlan);
+        var comparison = await UwpComparisonService.CompareAsync(fixture.Root,
+            plan.States[0].Source.TreeEvidence!, plan.States[0].Target.TreeEvidence!);
+        Assert.IsFalse(comparison.Matches);
+        Assert.IsTrue(comparison.Diagnostics.Any(item => item.RepairOwner == (applicationDifference ? "application" : "tool")));
         var finalized = await UwpEnforcementRunner.SynchronizeReportAsync(fixture.Root, TestWindowOwnerResolver.Shared);
         Assert.AreEqual("complete", finalized.Disposition?.Kind);
         Assert.IsTrue(finalized.Disposition!.Terminal);
@@ -454,16 +466,18 @@ public sealed partial class RunnerAcceptanceTests
                 """{"windows":[{"elements":[{"type":"Window","automationId":"main","name":"Changed","isOffscreen":false}]}]}""", ""));
         var failed = await UwpEnforcementRunner.RecordSurfaceAsync(
             fixture.Root, TestWindowOwnerResolver.Shared, "state-1", [probe.ArtifactPath]);
-        Assert.AreEqual(SurfaceVerificationResult.Mismatch, failed.StateVerifications.Single().Result);
+        Assert.AreEqual(SurfaceVerificationResult.Reachable, failed.StateVerifications.Single().Result);
         Assert.AreEqual("passed", failed.Gates.Single(gate => gate.Id == "state-closure").Status);
         Assert.IsNull(failed.Frontier?.RepairOwner);
-        Assert.AreEqual("name", failed.StateVerifications.Single().ComparisonDiagnostics!.Single().Property);
-        Assert.IsTrue(failed.HumanValidationItems.Any(item => item.StateId == "state-1"));
-
         var plan = await fixture.LoadAsync<StatePlanDocument>(ClosurePlan);
+        var comparison = await UwpComparisonService.CompareAsync(fixture.Root,
+            plan.States[0].Source.TreeEvidence!, probe.StandardOutputPath);
+        Assert.IsFalse(comparison.Matches);
+        Assert.AreEqual("name", comparison.Diagnostics.Single().Property);
+        Assert.IsNull(failed.StateVerifications.Single().ComparisonDiagnostics);
         var proofPath = plan.States.Single().Target.Attestation!;
         var proof = await fixture.LoadAsync<StateClosureAttestation>(proofPath);
-        proof.ComparisonDiagnostics![0] = proof.ComparisonDiagnostics[0] with { RepairOwner = "tool" };
+        proof.ComparisonDiagnostics = [comparison.Diagnostics[0] with { RepairOwner = "tool" }];
         await EnforcementStore.WriteAtomicAsync(fixture.Root, proofPath, proof);
         var tampered = await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
         Assert.AreEqual(SurfaceVerificationResult.Pending, tampered.StateVerifications.Single().Result);
@@ -471,10 +485,10 @@ public sealed partial class RunnerAcceptanceTests
     }
 
     [TestMethod]
-    [DataRow("temporal-text", "capture", SurfaceVerificationResult.Mismatch)]
-    [DataRow("unsupported-host", "tool", SurfaceVerificationResult.HumanValidationRequired)]
+    [DataRow("temporal-text", "capture")]
+    [DataRow("unsupported-host", "tool")]
     public async Task SurfaceClosure_RoutesInputReviewAndToolHandoffs(
-        string problem, string owner, string expectedResult)
+        string problem, string owner)
     {
         using var fixture = await RunnerFixture.CreateAsync();
         var target = ClosureTree.Replace("Ready", "11/12/2026 4:21 PM", StringComparison.Ordinal);
@@ -498,27 +512,27 @@ public sealed partial class RunnerAcceptanceTests
         var snapshot = await UwpEnforcementRunner.RecordSurfaceAsync(
             fixture.Root, TestWindowOwnerResolver.Shared, "state-1", [probe.ArtifactPath]);
 
-        Assert.AreEqual(expectedResult, snapshot.StateVerifications.Single().Result);
+        Assert.AreEqual(SurfaceVerificationResult.Reachable, snapshot.StateVerifications.Single().Result);
         Assert.IsNull(snapshot.Frontier?.RepairOwner);
-        var diagnostic = snapshot.StateVerifications.Single().ComparisonDiagnostics!.Single();
-        Assert.AreEqual(owner, diagnostic.RepairOwner);
         var plan = await fixture.LoadAsync<StatePlanDocument>(ClosurePlan);
+        var comparison = await UwpComparisonService.CompareAsync(fixture.Root,
+            plan.States.Single().Source.TreeEvidence!, probe.StandardOutputPath);
+        var diagnostic = comparison.Diagnostics.Single();
+        Assert.AreEqual(owner, diagnostic.RepairOwner);
         Assert.AreEqual(plan.States.Single().Source.TreeEvidence,
             diagnostic.SourceEvidence);
-        var handoff = snapshot.HumanValidationItems.Single(item => item.StateId == "state-1");
         if (problem == "unsupported-host")
         {
-            Assert.IsTrue(handoff.Actions.Any(action => action.Contains("Request support", StringComparison.Ordinal)));
+            Assert.IsFalse(comparison.Comparable);
         }
         else
         {
             Assert.IsEmpty(snapshot.Completion!.InputReviewSurfaceIds);
-            Assert.IsTrue(handoff.Actions.Any(action => action.Contains("comparable inputs", StringComparison.Ordinal)));
             StringAssert.Contains(diagnostic.SuggestedAction, "No text was ignored");
         }
-        var html = await File.ReadAllTextAsync(fixture.Path(".migration-evidence/comparison/index.html"));
-        StringAssert.Contains(html, "Comparison diagnostics");
-        StringAssert.Contains(html, diagnostic.Kind);
+        var json = await File.ReadAllTextAsync(fixture.Path(comparison.ArtifactPath));
+        StringAssert.Contains(json, diagnostic.Kind);
+        Assert.IsFalse(File.Exists(fixture.Path(SurfaceComparisonArtifacts.IndexPath)));
     }
 
     [TestMethod]

@@ -20,6 +20,7 @@ internal sealed class UwpCommand : Command
         Subcommands.Add(
             new MigrateProjectItemDecisionCommand(msBuildProjectItemEvaluator));
         Subcommands.Add(new UwpSourceCommand(enforcementProcessRunner));
+        Subcommands.Add(new UwpDevCommand(enforcementProcessRunner));
         Subcommands.Add(new UwpTodoCommand(
             enforcementProcessRunner as IWindowOwnerResolver ??
             WindowsWindowOwnerResolver.Instance));

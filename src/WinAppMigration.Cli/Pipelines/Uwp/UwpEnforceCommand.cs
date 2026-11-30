@@ -278,7 +278,9 @@ internal sealed class UwpEnforceCommand : Command
                         options,
                         cancellationToken);
                     using var serialization = EnforcementTrace.Measure("cli.serialize");
-                    var exitCode = WriteAttestationSnapshot(snapshot, parseResult.GetValue(full));
+                    var related = await TodoExecutionService.RelatedTodoIdsAsync(parseResult.GetValue(target)!,
+                        snapshot.Build?.Diagnostics ?? [], cancellationToken);
+                    var exitCode = WriteAttestationSnapshot(snapshot, parseResult.GetValue(full), related);
                     EnforcementTrace.Mark("cli.return", new { exitCode });
                     return exitCode;
                 }));
@@ -290,7 +292,7 @@ internal sealed class UwpEnforceCommand : Command
         internal DiagnoseCommand(IEnforcementProcessRunner processRunner, IWindowOwnerResolver windowOwnerResolver)
             : base(
                 "diagnose",
-                "Capture optional fingerprint-bound diagnostic output through WinApp CLI. It does not satisfy canonical build or UI parity checks and is never a retry prerequisite.")
+                "Capture foreground development diagnostics through WinApp CLI without acceptance prerequisites or canonical progress updates.")
         {
             var target = TargetArgument();
             var winApp = WinAppOption();
@@ -314,8 +316,8 @@ internal sealed class UwpEnforceCommand : Command
             SetAction((parseResult, cancellationToken) =>
                 InvokeGuardedAsync(async () =>
                 {
-                    var runner = new UwpEnforcementRunner(processRunner, windowOwnerResolver: windowOwnerResolver);
-                    var attestation = await runner.DiagnoseAsync(
+                    var runner = new UwpDevelopmentRunner(processRunner, windowOwnerResolver);
+                    var attestation = await runner.RunAsync(
                         parseResult.GetValue(target)!,
                         new UwpEnforcementOptions
                         {
@@ -330,11 +332,11 @@ internal sealed class UwpEnforceCommand : Command
                             Properties =
                                 parseResult.GetValue(properties) ?? []
                         },
-                        cancellationToken);
+                        debugOutput: true, cancellationToken: cancellationToken);
                     Console.Out.WriteLine(JsonSerializer.Serialize(
                         attestation,
                         EnforcementStore.JsonOptions));
-                    return attestation.ExitCode;
+                    return attestation.Success ? 0 : attestation.ExitCode == 0 ? 1 : attestation.ExitCode;
                 }));
         }
     }
@@ -386,7 +388,7 @@ internal sealed class UwpEnforceCommand : Command
             IWindowOwnerResolver windowOwnerResolver)
             : base(
                 "record-surface",
-                "Derive target reachability from authenticated navigation and visible destination identity landmarks, retaining optional UIA comparison diagnostics.")
+                "Derive target-only reachability from authenticated navigation and visible destination identity landmarks. Request UIA comparisons separately.")
         {
             var target = TargetArgument();
             var state = new Option<string>("--surface")
@@ -552,7 +554,8 @@ internal sealed class UwpEnforceCommand : Command
         }
     }
 
-    private static int WriteSnapshot(EnforcementSnapshot snapshot, bool full, bool strict = false)
+    private static int WriteSnapshot(EnforcementSnapshot snapshot, bool full, bool strict = false,
+        IReadOnlyList<string>? relatedTodoIds = null)
     {
         object output = full
             ? snapshot
@@ -582,6 +585,10 @@ internal sealed class UwpEnforceCommand : Command
                             snapshot.Build.Id,
                             snapshot.Build.Success,
                             snapshot.Build.ExitCode,
+                            snapshot.Build.Diagnostics,
+                            snapshot.Build.Signature,
+                            relatedTodoIds = relatedTodoIds ?? [],
+                            relationship = "shared-diagnostic-location-not-root-cause",
                             artifact = EnforcementStore.BuildAttestationPath
                         },
                     replay = snapshot.Replay is null
@@ -592,6 +599,8 @@ internal sealed class UwpEnforceCommand : Command
                             snapshot.Replay.Success,
                             snapshot.Replay.ExitCode,
                             snapshot.Replay.ProcessId,
+                            snapshot.Replay.Error,
+                            snapshot.Replay.Signature,
                             artifact = EnforcementStore.ReplayAttestationPath
                         }
                 },
@@ -611,9 +620,9 @@ internal sealed class UwpEnforceCommand : Command
         return strict && snapshot.Status != "passed" ? 2 : 0;
     }
 
-    private static int WriteAttestationSnapshot(EnforcementSnapshot snapshot, bool full)
+    private static int WriteAttestationSnapshot(EnforcementSnapshot snapshot, bool full, IReadOnlyList<string> relatedTodoIds)
     {
-        WriteSnapshot(snapshot, full);
+        WriteSnapshot(snapshot, full, relatedTodoIds: relatedTodoIds);
         return snapshot.Gates.Any(gate => gate.Id == "fresh-build" && gate.Status == "passed") &&
             snapshot.Gates.Any(gate => gate.Id == "canonical-replay" && gate.Status == "passed")
             ? 0

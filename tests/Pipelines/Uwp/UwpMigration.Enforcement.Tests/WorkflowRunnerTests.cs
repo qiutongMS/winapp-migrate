@@ -191,8 +191,6 @@ public sealed partial class RunnerAcceptanceTests
         var first = await runner.DiagnoseAsync(fixture.Root, new UwpEnforcementOptions());
         var progress = (await fixture.LoadAsync<WorkflowProgress>(EnforcementStore.ProgressPath)).Operations;
         var firstOperation = progress.Last();
-        var originalReceiptPath = Path.GetDirectoryName(first.StandardOutputPath)!.Replace('\\', '/') + "/attestation.json";
-        var originalReceipt = await File.ReadAllTextAsync(fixture.Path(originalReceiptPath));
         var second = await runner.DiagnoseAsync(fixture.Root, new UwpEnforcementOptions());
         Assert.AreNotEqual(first.Id, second.Id);
         Assert.AreEqual(first.TargetFingerprint, second.TargetFingerprint);
@@ -201,7 +199,7 @@ public sealed partial class RunnerAcceptanceTests
             JsonSerializer.Serialize(operations.Single(item => item.Id == firstOperation.Id), EnforcementStore.JsonOptions));
         Assert.AreEqual("first debug", await File.ReadAllTextAsync(fixture.Path(first.StandardOutputPath)));
         Assert.AreEqual("fresh debug", await File.ReadAllTextAsync(fixture.Path(second.StandardOutputPath)));
-        Assert.AreEqual(originalReceipt, await File.ReadAllTextAsync(fixture.Path(originalReceiptPath)));
+        Assert.AreEqual(progress.Count, operations.Count);
         Assert.AreEqual(4, process.CallCount);
     }
 
@@ -350,12 +348,11 @@ public sealed partial class RunnerAcceptanceTests
         await Assert.ThrowsExactlyAsync<IOException>(() => runner.RunAsync(fixture.Root, new UwpEnforcementOptions()));
         var snapshot = await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
         Assert.AreEqual(WorkflowStage.TargetBootstrap, snapshot.Stage);
-        var exception = await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+        await Assert.ThrowsExactlyAsync<IOException>(() =>
             runner.DiagnoseAsync(fixture.Root, new UwpEnforcementOptions()));
-        StringAssert.Contains(exception.Message, "terminal");
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
             runner.InvokeUiAsync(fixture.Root, "winapp", ["list"]));
-        Assert.AreEqual(2, process.CallCount);
+        Assert.AreEqual(3, process.CallCount);
         var progress = await fixture.LoadAsync<WorkflowProgress>(EnforcementStore.ProgressPath);
         Assert.IsFalse(progress.Operations.Any(operation => operation.Kind == WorkflowOperation.DiagnosticRun));
         Assert.AreEqual(2, progress.Operations.Count);
@@ -387,7 +384,7 @@ public sealed partial class RunnerAcceptanceTests
             operation.Kind == WorkflowOperation.UiAction));
         Assert.AreEqual(1, progress.Operations.Count(operation => operation.Stage == WorkflowStage.Closure &&
             operation.Kind == WorkflowOperation.Replay));
-        Assert.AreEqual(1, progress.Operations.Count(operation => operation.Stage == WorkflowStage.Closure &&
+        Assert.AreEqual(0, progress.Operations.Count(operation => operation.Stage == WorkflowStage.Closure &&
             operation.Kind == WorkflowOperation.DiagnosticRun));
         Assert.IsTrue(progress.Operations.Skip(3).All(operation => operation.Stage == WorkflowStage.Closure &&
             operation.EvidenceFingerprint is null));
@@ -419,19 +416,19 @@ public sealed partial class RunnerAcceptanceTests
     }
 
     [TestMethod]
-    public async Task Diagnosis_ForegroundFailurePersistsBoundOperationAndSnapshot()
+    public async Task Diagnosis_ForegroundFailureDoesNotWriteCanonicalOperationsOrAttempts()
     {
         using var fixture = await RunnerFixture.CreateAsync();
         var process = new FakeProcessRunner(BuildSuccess(), ReplaySuccess(),
             new EnforcementProcessResult(1, "", "crash"), new EnforcementProcessResult(0, "fresh diagnostic", ""));
         var runner = new UwpEnforcementRunner(process);
         await runner.RunAsync(fixture.Root, new UwpEnforcementOptions());
-        await runner.DiagnoseAsync(fixture.Root, new UwpEnforcementOptions());
+        var diagnostic = await runner.DiagnoseAsync(fixture.Root, new UwpEnforcementOptions());
         var snapshot = await fixture.LoadAsync<EnforcementSnapshot>(EnforcementStore.StatePath);
         Assert.AreEqual("state", snapshot.Frontier?.Kind);
-        var operation = snapshot.Workflow!.Operations.Single(item => item.Kind == WorkflowOperation.DiagnosticRun);
-        var failure = (await fixture.LoadAsync<AttemptLedger>(EnforcementStore.AttemptLedgerPath)).Attempts.Single();
-        Assert.AreEqual(failure.Signature, operation.Signature);
+        Assert.AreEqual(1, diagnostic.ExitCode);
+        Assert.IsFalse(snapshot.Workflow!.Operations.Any(item => item.Kind == WorkflowOperation.DiagnosticRun));
+        Assert.IsFalse(File.Exists(fixture.Path(EnforcementStore.AttemptLedgerPath)));
         await runner.DiagnoseAsync(fixture.Root, new UwpEnforcementOptions());
         Assert.AreEqual(4, process.CallCount);
     }
@@ -453,7 +450,13 @@ public sealed partial class RunnerAcceptanceTests
         var snapshot = await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
         Assert.AreEqual(diagnostic ? "state" : "replay", snapshot.Frontier?.Kind);
         Assert.AreEqual(count, process.CallCount);
-        var attempt = (await fixture.LoadAsync<AttemptLedger>(EnforcementStore.AttemptLedgerPath)).Attempts.Single();
+        if (diagnostic)
+        {
+            Assert.IsFalse(File.Exists(fixture.Path(EnforcementStore.AttemptLedgerPath)));
+            return;
+        }
+        var attempts = (await fixture.LoadAsync<AttemptLedger>(EnforcementStore.AttemptLedgerPath)).Attempts;
+        var attempt = attempts.Single();
         Assert.AreEqual("state-1", attempt.StateId);
         Assert.AreEqual("state-1", attempt.SliceId);
     }

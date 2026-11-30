@@ -29,6 +29,10 @@ public sealed partial class RunnerAcceptanceTests
         };
         var probe = await new UwpEnforcementRunner(process, windowOwnerResolver: TestWindowOwnerResolver.Shared)
             .InvokeUiAsync(fixture.Root, "winapp", ["inspect", "--json", "-w", "42"], [], "state-1");
+        Assert.IsEmpty(process.ScreenshotCalls);
+        await SurfaceComparisonArtifacts.CaptureAsync(fixture.Root, process, TestWindowOwnerResolver.Shared,
+            "winapp", 42, Path.GetDirectoryName(probe.ArtifactPath)!.Replace('\\', '/'),
+            probe.StandardOutputPath, "target", "state-1", probe.TargetFingerprint, probe.ReplayAttestationId, default);
         var snapshot = await UwpEnforcementRunner.RecordSurfaceAsync(
             fixture.Root, TestWindowOwnerResolver.Shared, "state-1", [probe.ArtifactPath]);
         var receiptPath = Path.GetDirectoryName(probe.ArtifactPath)!.Replace('\\', '/') + "/comparison-capture.json";
@@ -42,6 +46,10 @@ public sealed partial class RunnerAcceptanceTests
                 new FakeProcessRunner(new EnforcementProcessResult(0, ClosureTree, "")) { SaveComparisonScreenshots = true },
                 windowOwnerResolver: TestWindowOwnerResolver.Shared)
                 .InvokeUiAsync(fixture.Root, "winapp", ["inspect", "--json", "-w", "42"], [], "state-1");
+            await SurfaceComparisonArtifacts.CaptureAsync(fixture.Root, process, TestWindowOwnerResolver.Shared,
+                "winapp", 42, Path.GetDirectoryName(currentProbe.ArtifactPath)!.Replace('\\', '/'),
+                currentProbe.StandardOutputPath, "target", "state-1", currentProbe.TargetFingerprint,
+                currentProbe.ReplayAttestationId, default);
             snapshot = await UwpEnforcementRunner.RecordSurfaceAsync(
                 fixture.Root, TestWindowOwnerResolver.Shared, "state-1", [currentProbe.ArtifactPath]);
         }
@@ -89,6 +97,10 @@ public sealed partial class RunnerAcceptanceTests
         };
         var probe = await new UwpEnforcementRunner(process, windowOwnerResolver: TestWindowOwnerResolver.Shared)
             .InvokeUiAsync(fixture.Root, "winapp", ["inspect", "--json", "-w", "42"], [], "state-1");
+        Assert.IsEmpty(process.ScreenshotCalls);
+        await SurfaceComparisonArtifacts.CaptureAsync(fixture.Root, process, TestWindowOwnerResolver.Shared,
+            "winapp", 42, Path.GetDirectoryName(probe.ArtifactPath)!.Replace('\\', '/'),
+            probe.StandardOutputPath, "target", "state-1", probe.TargetFingerprint, probe.ReplayAttestationId, default);
         var plan = await fixture.LoadAsync<StatePlanDocument>(ClosurePlan);
         var sourceTree = plan.States.Single().Source.TreeEvidence!;
         const string sourceImage = ".migration-evidence/source/gateway/comparison-source.png";
@@ -108,6 +120,8 @@ public sealed partial class RunnerAcceptanceTests
 
         var snapshot = await UwpEnforcementRunner.SynchronizeReportAsync(
             fixture.Root, TestWindowOwnerResolver.Shared);
+        Assert.IsFalse(File.Exists(fixture.Path(SurfaceComparisonArtifacts.IndexPath)));
+        await SurfaceComparisonArtifacts.WriteIndexAsync(fixture.Root, snapshot, default);
         var html = await File.ReadAllTextAsync(fixture.Path(".migration-evidence/comparison/index.html"));
 
         Assert.AreEqual("passed", snapshot.Status);
@@ -216,7 +230,10 @@ public sealed partial class RunnerAcceptanceTests
 
         Assert.AreEqual("human-validation-required", assessment.VerificationStatus);
         Assert.AreEqual("human-validation", assessment.NextOperation);
-        Assert.IsTrue(assessment.Surfaces.Single().ComparisonDiagnostics.Any(item =>
+        Assert.IsEmpty(assessment.Surfaces.Single().ComparisonDiagnostics);
+        var comparison = await UwpComparisonService.CompareAsync(fixture.Root,
+            plan.States.Single().Source.TreeEvidence!, probe.StandardOutputPath);
+        Assert.IsTrue(comparison.Diagnostics.Any(item =>
             item.RepairOwner == "capture" && !item.IsNormalization));
     }
 
@@ -264,8 +281,8 @@ public sealed partial class RunnerAcceptanceTests
         var implemented = await TodoExecutionService.RecordImplementationAsync(
             fixture.Root, "UWMIG014", "implemented", "Preserved the source item presentation.");
         Assert.AreEqual("implemented", implemented.ImplementationStatus);
-        Assert.AreEqual("pending", implemented.VerificationStatus);
-        Assert.AreEqual("record-surface", implemented.NextOperation);
+        Assert.AreEqual("not-assessed", implemented.VerificationStatus);
+        Assert.AreEqual("acceptance", implemented.NextOperation);
         await File.AppendAllTextAsync(fixture.ProjectPath, Environment.NewLine);
         var current = (await TodoExecutionService.AssessAsync(fixture.Root, "UWMIG014")).Single();
         Assert.AreEqual("implemented", current.ImplementationStatus);
@@ -275,7 +292,7 @@ public sealed partial class RunnerAcceptanceTests
     [TestMethod]
     public async Task TodoExecution_CliSurfaceProofIsSharedWithoutAdditionalTodoReceipts()
     {
-        using var fixture = await TodoFixtureAsync();
+        using var fixture = await TodoFixtureAsync(reachabilityOnly: true);
         await TodoExecutionService.RecordImplementationAsync(
             fixture.Root, "UWMIG014", "implemented", "Preserved source item presentation.");
         var probe = await CaptureClosureProbeAsync(fixture);
@@ -308,7 +325,7 @@ public sealed partial class RunnerAcceptanceTests
     [DataRow("output")]
     public async Task TodoExecution_InvalidInputsReopenVerificationButSameBuildReplaysPreserveIt(string change)
     {
-        using var fixture = await TodoFixtureAsync();
+        using var fixture = await TodoFixtureAsync(reachabilityOnly: true);
         await TodoExecutionService.RecordImplementationAsync(
             fixture.Root, "UWMIG014", "implemented", "Preserved source item presentation.");
         var probe = await CaptureClosureProbeAsync(fixture);
@@ -329,7 +346,7 @@ public sealed partial class RunnerAcceptanceTests
         var assessment = (await TodoExecutionService.AssessAsync(
             fixture.Root, "UWMIG014", TestWindowOwnerResolver.Shared)).Single();
         Assert.AreEqual("implemented", assessment.ImplementationStatus);
-        Assert.AreEqual(change == "replay" ? "verified" : "pending", assessment.VerificationStatus);
+        Assert.AreEqual(change is "replay" or "source" ? "verified" : "pending", assessment.VerificationStatus);
         Assert.IsEmpty(assessment.HumanValidationItems);
     }
 
@@ -380,7 +397,9 @@ public sealed partial class RunnerAcceptanceTests
         await new UwpEnforcementRunner(SuccessfulLaunch()).RunAsync(fixture.Root, new UwpEnforcementOptions());
         var assessment = await TodoExecutionService.RecordImplementationAsync(
             fixture.Root, "UWMIG-BUILD", "implemented", "Completed the target project graph.");
-        Assert.AreEqual("verified", assessment.VerificationStatus);
+        Assert.AreEqual("not-assessed", assessment.VerificationStatus);
+        Assert.AreEqual("verified", (await TodoExecutionService.AssessAsync(
+            fixture.Root, "UWMIG-BUILD", TestWindowOwnerResolver.Shared)).Single().VerificationStatus);
         Assert.IsEmpty(assessment.Surfaces);
         Assert.IsEmpty(assessment.HumanValidationItems);
     }
@@ -684,7 +703,7 @@ public sealed partial class RunnerAcceptanceTests
         var sourceTreeHash = StateClosureProtocol.FileHash(fixture.Root, source.TreeEvidence!);
 
         var pending = (await TodoExecutionService.AssessAsync(fixture.Root, todoId)).Single();
-        Assert.AreEqual("bind-surface", pending.NextOperation);
+        Assert.AreEqual("record-implementation", pending.NextOperation);
         Assert.HasCount(1, pending.HumanValidationItems);
         await TodoExecutionService.BindStateAsync(fixture.Root, todoId, "state-1", checkId,
             "The actual startup surface.", [SurfaceCheckIds.TargetReachable, SurfaceCheckIds.StructureMatch]);
@@ -698,7 +717,7 @@ public sealed partial class RunnerAcceptanceTests
             fixture.Root, todoId, TestWindowOwnerResolver.Shared)).Single();
 
         Assert.AreEqual("implemented", assessment.ImplementationStatus);
-        Assert.AreEqual("verified", assessment.Surfaces.Single().Status);
+        Assert.AreEqual("human-validation-required", assessment.Surfaces.Single().Status);
         Assert.AreEqual("human-validation-required", assessment.VerificationStatus);
         Assert.AreEqual(todoId, snapshot.HumanValidationItems.Single().TodoId);
         var current = (await fixture.LoadReportAsync()).Todos.Single();
@@ -741,7 +760,11 @@ public sealed partial class RunnerAcceptanceTests
         await fixture.SaveReportAsync(report);
         var pending = (await TodoExecutionService.AssessAsync(fixture.Root, todo.Id)).Single();
         Assert.AreEqual("pending", pending.VerificationStatus);
-        Assert.AreEqual("bind-surface", pending.NextOperation);
+        Assert.AreEqual("record-implementation", pending.NextOperation);
+        await TodoExecutionService.RecordImplementationAsync(fixture.Root, todo.Id, "implemented",
+            "Implemented the source resource behavior.");
+        Assert.AreEqual("bind-surface", (await TodoExecutionService.AssessAsync(
+            fixture.Root, todo.Id)).Single().NextOperation);
         Assert.IsTrue(pending.HumanValidationItems.Any(item => item.CheckId == "source-resource-contract-review"));
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
             TodoExecutionService.BindStateAsync(fixture.Root, todo.Id, "state-1",
@@ -805,6 +828,8 @@ public sealed partial class RunnerAcceptanceTests
         check.AssertionIds = [SurfaceCheckIds.StructureMatch];
         report.Todos.Add(todo);
         await fixture.SaveReportAsync(report);
+        await TodoExecutionService.RecordImplementationAsync(fixture.Root, todo.Id, "implemented",
+            "Completed the implementation; diagnostic validation remains separate.");
         var probe = await CaptureClosureProbeAsync(fixture, new EnforcementProcessResult(
             0, ClosureTree.Replace("Ready", "Changed", StringComparison.Ordinal), ""));
         await UwpEnforcementRunner.RecordSurfaceAsync(
@@ -865,6 +890,7 @@ public sealed partial class RunnerAcceptanceTests
         using var fixture = await RunnerFixture.CreateAsync();
         var report = await fixture.LoadReportAsync();
         var todo = Uwmig014();
+        todo.Guidance!.CompletionChecks.Single().AssertionIds = [SurfaceCheckIds.TargetReachable];
         report.Todos.Add(todo);
         await fixture.SaveReportAsync(report);
         var probe = await CaptureClosureProbeAsync(fixture,
@@ -923,7 +949,7 @@ public sealed partial class RunnerAcceptanceTests
         var repaired = await TodoExecutionService.RecordImplementationAsync(
             fixture.Root, "UWMIG014", "implemented", "Preserved the selection contract.");
         Assert.AreEqual("implemented", repaired.ImplementationStatus);
-        Assert.AreEqual("pending", repaired.VerificationStatus);
+        Assert.AreEqual("not-assessed", repaired.VerificationStatus);
         Assert.AreEqual("selection-missing", repaired.History[0].FailureSignature);
         Assert.AreEqual("passed", repaired.History[1].Outcome);
     }
@@ -964,13 +990,16 @@ public sealed partial class RunnerAcceptanceTests
         Assert.AreEqual("DISC001", (await fixture.LoadReportAsync()).Todos.Single().Id);
     }
 
-    private static async Task<RunnerFixture> TodoFixtureAsync()
+    private static async Task<RunnerFixture> TodoFixtureAsync(bool reachabilityOnly = false)
     {
         var fixture = await RunnerFixture.CreateAsync();
         try
         {
             var report = await fixture.LoadReportAsync();
-            report.Todos.Add(Uwmig014());
+            var todo = Uwmig014();
+            if (reachabilityOnly)
+                todo.Guidance!.CompletionChecks.Single().AssertionIds = [SurfaceCheckIds.TargetReachable];
+            report.Todos.Add(todo);
             await fixture.SaveReportAsync(report);
             return fixture;
         }

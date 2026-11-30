@@ -16,6 +16,16 @@ passes that file to the generic guard. The guard persists workspace identity
 per contract and session so changing the shell working directory cannot bypass
 the boundary.
 
+Use `uwp dev build/run/ui` for ordinary target repair, `uwp closure` for
+explicit machine acceptance, and `uwp source` for optional diagnostics.
+The hook does not require an acceptance plan or checkpoint to use development
+tools. Raw WinApp and opaque/dynamic launchers remain denied.
+
+Session identity is replaced atomically with overwrite support so concurrent
+tool hooks can share a session safely. Invalid payloads and internal write
+failures remain fail-closed and include a concrete stderr explanation;
+normal policy denial returns its reason with exit code zero.
+
 This layer constrains observable tool side effects; it does not prove that a
 model read or understood Skill prose. Outcome correctness remains the
 migration closure's responsibility. A Skill that requires stronger isolation

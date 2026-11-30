@@ -20,6 +20,29 @@ internal sealed class UwpSourceCommand : Command
         Subcommands.Add(new RunCommand(processRunner));
         Subcommands.Add(new DiagnoseCommand(processRunner));
         Subcommands.Add(new CaptureCommand(processRunner));
+        Subcommands.Add(new CompareCommand());
+    }
+
+    private sealed class CompareCommand : Command
+    {
+        internal CompareCommand() : base("compare",
+            "Compare explicitly selected UIA trees as diagnostics. Does not prove capture provenance or change target acceptance.")
+        {
+            var target = TargetArgument();
+            var source = new Option<string>("--source-tree") { Required = true };
+            var destination = new Option<string>("--target-tree") { Required = true };
+            var html = new Option<bool>("--html") { Description = "Explicitly render a diagnostic HTML report; never target acceptance." };
+            Arguments.Add(target);
+            Options.Add(source);
+            Options.Add(destination);
+            Options.Add(html);
+            SetAction((result, token) => InvokeGuardedAsync(async () =>
+            {
+                WriteJson(await UwpComparisonService.CompareAsync(result.GetValue(target)!,
+                    result.GetValue(source)!, result.GetValue(destination)!, result.GetValue(html), token));
+                return 0;
+            }));
+        }
     }
 
     private sealed class InventoryCommand : Command

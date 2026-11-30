@@ -47,24 +47,14 @@ public static class RequiredStateContracts
                 cancellationToken);
         if (progressError is not null)
             throw new InvalidDataException(progressError);
-        if (plan.States.Any(surface =>
-                surface.Disposition == "required" &&
-                (surface.Source.Status != "not-run" ||
-                 surface.Source.Evidence.Count != 0 ||
-                 surface.Source.TreeEvidence is not null)) ||
-            progress?.Operations is { Count: > 0 } ||
+        if (progress?.Operations is { Count: > 0 } ||
             !WorkflowOperationAuthentication.VerifyAnchored(
                 root, progress?.Operations ?? []) ||
             Exists(root, EnforcementStore.BuildAttestationPath) ||
-            Directory.Exists(System.IO.Path.Combine(
-                root.FullName,
-                ".migration-evidence",
-                "source",
-                "gateway")) ||
             SelectorBindingAmendments.HasHistory(root))
         {
             throw new InvalidDataException(
-                "Establish or extend the surface contract before source capture or workflow operations.");
+                "Establish or extend the surface contract before canonical target workflow operations.");
         }
 
         var (existing, error) =

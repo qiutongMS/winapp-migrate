@@ -478,10 +478,7 @@ public static class EnforcementEvaluator
         var expectedSource = ExpectedSourceStatus(plan);
         var expectedTarget = ExpectedTargetStatus(plan);
         var expectedParity = ExpectedParityStatus(plan);
-        if (summary.SourceStatus != expectedSource ||
-            summary.TargetStatus != expectedTarget ||
-            summary.ParityStatus != expectedParity ||
-            !summary.SourceStates.SequenceEqual(stateIds, StringComparer.Ordinal) ||
+        if (summary.TargetStatus != expectedTarget ||
             !summary.TargetStates.SequenceEqual(stateIds, StringComparer.Ordinal))
         {
             reason =
@@ -489,9 +486,7 @@ public static class EnforcementEvaluator
                 $"(expected source={expectedSource}, target={expectedTarget}, parity={expectedParity}).";
             return false;
         }
-        if ((expectedSource != "captured" ||
-             expectedTarget != "passed" ||
-             expectedParity != "verified") &&
+        if (expectedTarget != "passed" &&
             string.IsNullOrWhiteSpace(summary.Reason))
         {
             reason = "A non-fully-verified report summary requires a reason.";
@@ -501,8 +496,7 @@ public static class EnforcementEvaluator
             new PipelineValidationState(state.Id, state.Source.Status, state.Source.Reason));
         var targetEntries = plan.States.Select(state =>
             new PipelineValidationState(state.Id, state.Target.Status, state.Target.Reason));
-        if (summary.SourceObservations is null || summary.TargetObservations is null ||
-            !summary.SourceObservations.SequenceEqual(sourceEntries) ||
+        if (summary.TargetObservations is null ||
             !summary.TargetObservations.SequenceEqual(targetEntries))
         {
             reason = "migration-report.json per-surface status/reason entries do not match the derived surface plan observations.";

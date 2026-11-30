@@ -240,7 +240,7 @@ public sealed partial class EnforcementEvaluatorTests
     }
 
     [TestMethod]
-    public void Evaluate_ReportMismatchBlocksClosure()
+    public void Evaluate_OptionalComparisonSummaryDoesNotBlockClosure()
     {
         using var fixture = new EvaluatorFixture();
         var input = fixture.ClosedInput();
@@ -251,7 +251,8 @@ public sealed partial class EnforcementEvaluatorTests
 
         var snapshot = EnforcementEvaluator.Evaluate(input);
 
-        Assert.AreEqual("report-sync", snapshot.Frontier?.Kind);
+        Assert.IsNull(snapshot.Frontier);
+        Assert.AreEqual("passed", snapshot.Status);
     }
 
     [TestMethod]
@@ -444,7 +445,7 @@ public sealed partial class EnforcementEvaluatorTests
                 ReportClosureReason = "Required report work and canonical evidence are complete."
             };
             AttestState(input);
-            return input;
+            return input with { ReportValidation = EnforcementEvaluator.SummarizeStatePlan(plan) };
         }
 
         internal string Path(string relative) =>

@@ -142,9 +142,9 @@ public static class SourceNavigationContracts
         UiDevelopmentProbe initial, WorkflowProgress progress, DateTimeOffset now,
         IWindowOwnerResolver windowOwnerResolver)
     {
-        Require(root, state, initial.StartedAt);
         if (!RequiredStateContracts.UsesSourceNavigation(root))
             return;
+        ValidateNavigation(state, requireSource: false);
         if (initial.Command.ElementAtOrDefault(2) != "inspect" ||
             !SurfaceTreeComparison.IsTree(root, initial.StandardOutputPath, out _, requireComplete: false))
             throw new InvalidDataException("Navigation must begin with a supported current target inspect.");
@@ -167,12 +167,7 @@ public static class SourceNavigationContracts
         var start = RequiredStateContracts.Read(root).States.SingleOrDefault(item => item.Id == startId) ??
             throw new InvalidDataException($"Unknown navigation start surface: {startId}.");
         var proof = Read<StateClosureAttestation>(root, StateClosureProtocol.AttestationPath(startId));
-        var (contract, contractError) = EnforcementStore.TryLoadAsync<SourceNavigationContract>(
-            root, ContractPath(startId)).GetAwaiter().GetResult();
-        if (contractError is not null)
-            throw new InvalidDataException(contractError);
-        start.Verification = proof.Navigation ?? contract?.Navigation ?? start.Verification;
-        start.Source = proof.Source ?? contract?.Source ?? start.Source;
+        start.Verification = proof.Navigation ?? start.Verification;
         start.Target = new StateObservation
         {
             Status = proof.CheckIds.Contains(SurfaceCheckIds.TargetReachable) ? "passed" :
@@ -201,9 +196,9 @@ public static class SourceNavigationContracts
         DateTimeOffset now, IWindowOwnerResolver windowOwnerResolver,
         bool startAlreadyAuthenticated = false)
     {
-        Require(root, state);
         if (!RequiredStateContracts.UsesSourceNavigation(root))
             return;
+        ValidateNavigation(state, requireSource: false);
         if (probes.Count != state.Verification!.TreeProbeIndex + 1)
             throw new InvalidDataException("The complete source-verified navigation trace is required.");
         // A committed surface proof authenticates the start check performed during collection.

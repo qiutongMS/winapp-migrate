@@ -12,6 +12,26 @@ public sealed partial class SourceGatewayTests
     private const string NavigationPlanPath = ".migration-evidence/state-plan.json";
 
     [TestMethod]
+    public async Task SourceNavigation_BindingIgnoresTargetRuntimeFailures()
+    {
+        using var fixture = await SourceFixture.CreateAsync(sourceVerified: true);
+        var gateway = CreateGateway(LaunchedProcess(
+            new EnforcementProcessResult(0, InitialNavigationTree, "")), fixture);
+        await gateway.RunAsync(fixture.Target, TestOptions());
+        var initial = await gateway.CaptureAsync(fixture.Target, "winapp", ["inspect", "--json", "-w", "20"]);
+        var plan = (await EnforcementStore.TryLoadAsync<StatePlanDocument>(fixture.Target, NavigationPlanPath)).Value!;
+        plan.States[0].Verification = new StateVerificationContract { TreeProbeIndex = 0 };
+        await EnforcementStore.WriteAtomicAsync(fixture.Target, NavigationPlanPath, plan);
+        await EnforcementStore.WriteTextAtomicAsync(fixture.Target, EnforcementStore.ProgressPath, "{");
+        await EnforcementStore.WriteTextAtomicAsync(fixture.Target, EnforcementStore.BuildAttestationPath, "{");
+        var contract = await UwpEnforcementRunner.BindSourceAsync(
+            fixture.Target, "source-state", [initial.ArtifactPath]);
+        Assert.AreEqual("source-state", contract.StateId);
+        Assert.AreEqual("{", await File.ReadAllTextAsync(fixture.Resolve(EnforcementStore.ProgressPath)));
+        Assert.AreEqual("{", await File.ReadAllTextAsync(fixture.Resolve(EnforcementStore.BuildAttestationPath)));
+    }
+
+    [TestMethod]
     public async Task SourceNavigation_SupplementalCaptureCannotReplaceTheFrozenBaseline()
     {
         using var fixture = await SourceFixture.CreateAsync(sourceVerified: true);

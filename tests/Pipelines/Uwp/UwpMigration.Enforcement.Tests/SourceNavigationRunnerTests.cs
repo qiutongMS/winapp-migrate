@@ -65,7 +65,7 @@ public sealed partial class RunnerAcceptanceTests
         var initial = await ContractProbeAsync(fixture, ["inspect", "--json", "-w", "42"], targetTree);
         var parent = await UwpEnforcementRunner.RecordSurfaceAsync(fixture.Root,
             TestWindowOwnerResolver.Shared, "state-1", [initial.ArtifactPath]);
-        Assert.AreEqual(captureSource ? SurfaceVerificationResult.Mismatch : SurfaceVerificationResult.HumanValidationRequired,
+        Assert.AreEqual(SurfaceVerificationResult.Reachable,
             parent.StateVerifications.Single(item => item.Id == "state-1").Result);
         if (replayBetween)
             await new UwpEnforcementRunner(new FakeProcessRunner(ReplaySuccess()))
@@ -87,7 +87,7 @@ public sealed partial class RunnerAcceptanceTests
             var result = await UwpEnforcementRunner.RecordSurfaceAsync(fixture.Root,
                 TestWindowOwnerResolver.Shared, "store", probes.Select(probe => probe.ArtifactPath).ToArray());
             result = await UwpEnforcementRunner.SynchronizeReportAsync(fixture.Root, TestWindowOwnerResolver.Shared);
-            Assert.AreEqual(captureSource ? SurfaceVerificationResult.Verified : SurfaceVerificationResult.HumanValidationRequired,
+            Assert.AreEqual(SurfaceVerificationResult.Reachable,
                 result.StateVerifications.Single(item => item.Id == "store").Result);
             Assert.AreEqual("passed", result.Status);
             Assert.AreEqual("complete", result.Completion!.Outcome);
@@ -170,12 +170,12 @@ public sealed partial class RunnerAcceptanceTests
         Assert.AreEqual("passed", recorded.Status);
         Assert.AreEqual("ui-surface-reachability", recorded.VerificationScope);
         Assert.IsTrue(recorded.StateVerifications.Single().IsReachable);
-        Assert.AreEqual(SurfaceVerificationResult.HumanValidationRequired, recorded.StateVerifications.Single().Result);
-        Assert.IsTrue(recorded.HumanValidationItems.Any(item => item.StateId == "state-1"));
+        Assert.AreEqual(SurfaceVerificationResult.Reachable, recorded.StateVerifications.Single().Result);
+        Assert.IsEmpty(recorded.StateVerifications.Single().ComparisonDiagnostics ?? []);
         var current = await fixture.LoadAsync<StatePlanDocument>(ClosurePlan);
         Assert.AreEqual("not-run", current.States[0].Source.Status);
         Assert.AreEqual("passed", current.States[0].Target.Status);
-        Assert.AreEqual("unverified", current.States[0].Comparison.Status);
+        Assert.AreEqual("not-run", current.States[0].Comparison.Status);
     }
 
     [TestMethod]

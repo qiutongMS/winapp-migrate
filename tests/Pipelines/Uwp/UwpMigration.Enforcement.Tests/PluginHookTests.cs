@@ -70,6 +70,9 @@ public sealed class PluginHookTests
         {
             "winapp-migrate uwp source run . --arch x64",
             "winapp-migrate uwp closure attest .",
+            "winapp-migrate uwp dev build .",
+            "winapp-migrate uwp dev run .",
+            "winapp-migrate uwp dev ui . -- inspect -w 42 --json",
             "winapp run --help",
             "winapp ui inspect --help",
             "dotnet test"
@@ -82,6 +85,22 @@ public sealed class PluginHookTests
             Assert.AreEqual(0, result.ExitCode, result.Error);
             Assert.AreEqual("{}", result.Output.Trim());
         }
+    }
+
+    [TestMethod]
+    public async Task Guard_ConcurrentToolsCanReplaceTheSameSessionState()
+    {
+        using var fixture = await HookFixture.CreateAsync();
+        await fixture.InvokeAsync("winapp-migrate uwp todo status .");
+        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ =>
+            fixture.InvokeAsync("winapp-migrate uwp dev build .")));
+        foreach (var result in results)
+        {
+            Assert.AreEqual(0, result.ExitCode, result.Error);
+            Assert.AreEqual("{}", result.Output.Trim());
+        }
+        var denied = await fixture.InvokeAsync("winapp run .", cwd: fixture.Outside.FullName);
+        Assert.AreEqual("deny", JsonNode.Parse(denied.Output)!["permissionDecision"]!.GetValue<string>());
     }
 
     [TestMethod]

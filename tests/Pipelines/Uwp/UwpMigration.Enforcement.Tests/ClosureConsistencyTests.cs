@@ -45,12 +45,12 @@ public sealed partial class RunnerAcceptanceTests
 
         var changed = await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
 
-        Assert.AreNotEqual("passed", changed.Status);
-        Assert.AreEqual("blocked", changed.Gates.Single(gate => gate.Id == "state-closure").Status);
+        Assert.AreEqual(side == "source" ? "passed" : "blocked", changed.Status);
+        Assert.AreEqual(side == "source" ? "passed" : "blocked",
+            changed.Gates.Single(gate => gate.Id == "state-closure").Status);
     }
 
     [TestMethod]
-    [DataRow("source")]
     [DataRow("target")]
     public async Task CanonicalConsistency_ManuallyReplacedManifestHashesCannotAuthorizeCopies(string side)
     {
@@ -58,7 +58,7 @@ public sealed partial class RunnerAcceptanceTests
         var plan = await fixture.LoadAsync<StatePlanDocument>(ClosurePlan);
         var proofPath = plan.States[0].Target.Attestation!;
         var proof = await fixture.LoadAsync<StateClosureAttestation>(proofPath);
-        Assert.HasCount(plan.States[0].Source.Evidence.Count, proof.SourceEvidenceHashes);
+        Assert.IsEmpty(proof.SourceEvidenceHashes);
         Assert.HasCount(plan.States[0].Target.Evidence.Count, proof.TargetEvidenceHashes);
         var canonical = $".migration-evidence/{side}/state-1-ui.json";
         Directory.CreateDirectory(Path.GetDirectoryName(fixture.Path(canonical))!);
@@ -101,11 +101,16 @@ public sealed partial class RunnerAcceptanceTests
         var changed = await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
 
         Assert.AreEqual(fingerprint, changed.TargetFingerprint);
-        Assert.AreNotEqual("passed", changed.Status);
-        Assert.AreNotEqual("complete", changed.Disposition?.Kind);
-        Assert.AreEqual("blocked", changed.Gates.Single(gate => gate.Id == "report-sync").Status);
-        StringAssert.Contains(changed.Gates.Single(gate => gate.Id == "report-sync").Reason, "per-surface status/reason");
-        Assert.AreEqual("passed", (await UwpEnforcementRunner.SynchronizeReportAsync(fixture.Root, TestWindowOwnerResolver.Shared)).Status);
+        Assert.AreEqual(side == "source" ? "passed" : "blocked",
+            changed.Gates.Single(gate => gate.Id == "report-sync").Status);
+        if (side == "target")
+        {
+            Assert.AreNotEqual("passed", changed.Status);
+            Assert.AreNotEqual("complete", changed.Disposition?.Kind);
+            StringAssert.Contains(changed.Gates.Single(gate => gate.Id == "report-sync").Reason, "per-surface status/reason");
+        }
+        if (side == "target")
+            Assert.AreEqual("passed", (await UwpEnforcementRunner.SynchronizeReportAsync(fixture.Root, TestWindowOwnerResolver.Shared)).Status);
     }
 
     [TestMethod]
@@ -126,7 +131,7 @@ public sealed partial class RunnerAcceptanceTests
 
         var changed = await UwpEnforcementRunner.AssessAsync(fixture.Root, TestWindowOwnerResolver.Shared);
 
-        Assert.AreEqual("blocked", changed.Gates.Single(gate => gate.Id == "report-sync").Status);
+        Assert.AreEqual("passed", changed.Gates.Single(gate => gate.Id == "report-sync").Status);
     }
 
     private static async Task<RunnerFixture> CompletedConsistencyFixtureAsync()

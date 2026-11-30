@@ -46,8 +46,7 @@ public static class StateAttribution
         if (revalidate)
             selected = slices.FirstOrDefault(slice => slice.Resolved && !slice.Complete);
         var candidates = selected?.States.Where(state => revalidate ||
-            verifications.First(verification => verification.Id == state.Id).Result !=
-                SurfaceVerificationResult.Verified).ToArray() ?? [];
+            !verifications.First(verification => verification.Id == state.Id).IsReachable).ToArray() ?? [];
         return selected is null ? StateSliceBinding.Unbound :
             new StateSliceBinding(candidates.Length == 1 ? candidates[0].Id : null, selected.Id);
     }

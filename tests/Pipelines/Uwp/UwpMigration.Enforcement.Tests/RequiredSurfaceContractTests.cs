@@ -103,8 +103,7 @@ public sealed partial class RunnerAcceptanceTests
         using var fixture = await RunnerFixture.CreateAsync(unstarted: true);
         var command = new UwpTodoCommand(TestWindowOwnerResolver.Shared);
         Assert.AreEqual(0, await command.Parse(["status", fixture.Root.FullName]).InvokeAsync());
-        var progress = await fixture.LoadAsync<WorkflowProgress>(EnforcementStore.ProgressPath);
-        Assert.IsEmpty(progress.Operations);
+        Assert.IsFalse(File.Exists(fixture.Path(EnforcementStore.ProgressPath)));
 
         var contract = await UwpEnforcementRunner.SealContractAsync(fixture.Root);
 
@@ -274,7 +273,7 @@ public sealed partial class RunnerAcceptanceTests
     }
 
     [TestMethod]
-    public async Task SurfaceClosure_SemanticTreeMismatchIsDefiniteFailure()
+    public async Task SurfaceClosure_SemanticTreeMismatchIsOnlyAnExplicitDiagnostic()
     {
         using var fixture =
             await RunnerFixture.CreateRequiredAsync(observeSource: true);
@@ -301,14 +300,17 @@ public sealed partial class RunnerAcceptanceTests
             (await fixture.LoadAsync<StatePlanDocument>(ClosurePlan))
             .States.Single();
         Assert.AreEqual("passed", state.Target.Status);
-        Assert.AreEqual("failed", state.Comparison.Status);
+        Assert.AreEqual("not-run", state.Comparison.Status);
+        var comparison = await UwpComparisonService.CompareAsync(fixture.Root,
+            state.Source.TreeEvidence!, probe.StandardOutputPath);
+        Assert.IsFalse(comparison.Matches);
         StringAssert.Contains(
-            state.Comparison.Reason!,
+            comparison.Reason,
             "/name");
     }
 
     [TestMethod]
-    public async Task SurfaceClosure_MatchingSemanticTreeVerifiesBothChecks()
+    public async Task SurfaceClosure_MatchingSemanticTreeDoesNotAutomaticallyVerifyParity()
     {
         using var fixture =
             await RunnerFixture.CreateRequiredAsync(observeSource: true);
@@ -331,11 +333,12 @@ public sealed partial class RunnerAcceptanceTests
             await fixture.LoadAsync<StateClosureAttestation>(
                 state.Target.Attestation!);
         CollectionAssert.AreEqual(
-            SurfaceCheckIds.All.ToArray(),
+            new[] { SurfaceCheckIds.TargetReachable },
             proof.CheckIds);
         Assert.AreEqual(
-            StateVerificationLevel.SurfaceParityVerified,
+            StateVerificationLevel.SurfaceReachable,
             proof.VerificationLevel);
+        Assert.AreEqual("not-run", state.Comparison.Status);
     }
 
     [TestMethod]

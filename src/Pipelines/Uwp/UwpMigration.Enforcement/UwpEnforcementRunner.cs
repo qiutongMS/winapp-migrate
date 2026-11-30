@@ -261,98 +261,18 @@ public sealed partial class UwpEnforcementRunner
         UwpEnforcementOptions options,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        var lockTarget = ResolveLockTarget(target);
-        await using var enforcementLock =
-            await EnforcementStore.AcquireLockAsync(
-                lockTarget,
-                cancellationToken);
-        var workspace = await PrepareWorkspaceAsync(
-            target,
-            cancellationToken, _timeProvider, _windowOwnerResolver);
-        var snapshot = EnforcementEvaluator.Evaluate(workspace.Input);
-        await RequireNonterminalAsync(workspace.Target, snapshot, cancellationToken);
-        var freshBuild = snapshot.Gates.First(gate =>
-            gate.Id == "fresh-build");
-        if (freshBuild.Status != "passed")
-        {
-            throw new InvalidDataException(
-                "A fresh runner-attested build is required before runtime diagnosis.");
-        }
-        if (snapshot.Frontier?.Kind == "evidence")
-            throw new InvalidDataException(snapshot.Frontier.Reason);
-        var failure = workspace.Attempts.Attempts
-            .Where(attempt => attempt.Kind == "runtime" && attempt.TargetFingerprint == workspace.Fingerprint)
-            .OrderByDescending(attempt => attempt.RecordedAt).FirstOrDefault();
-        var diagnosisIntent = failure is null ? StateAttribution.Authorize(workspace.Input) :
-            new StateSliceBinding(failure.StateId, failure.SliceId);
-        StateAttribution.Validate(workspace.Input.StatePlan, diagnosisIntent);
-        if (!await BeginOperationAsync(workspace, snapshot, WorkflowOperation.DiagnosticRun,
-                [], failure?.Signature, diagnosisIntent, cancellationToken))
-            throw new InvalidDataException(snapshot.Frontier!.Reason);
-
-        var intended = snapshot.Workflow!.Operations[^1];
-        var id = CreateId("diagnostic");
-        var directory =
-            $"{EnforcementStore.EnforcementDirectory}/diagnostics/{id}";
-        var stdout = $"{directory}/stdout.log";
-        var stderr = $"{directory}/stderr.log";
-        var arguments = BuildDiagnosticArguments(
-            workspace.TargetProject,
-            options);
         var startedAt = _timeProvider.GetUtcNow();
-        var result = await InvokeProcessAsync(
-            workspace, snapshot, options.WinAppExecutable,
-            arguments,
-            cancellationToken);
-        var completedAt = _timeProvider.GetUtcNow();
-        await WriteProcessOutputAsync(
-            workspace.Target,
-            stdout,
-            stderr,
-            result,
-            cancellationToken);
-        var attestation = new DiagnosticRunAttestation
+        var result = await new UwpDevelopmentRunner(_processRunner, _windowOwnerResolver, _timeProvider)
+            .RunAsync(target, options, debugOutput: true, cancellationToken: cancellationToken);
+        return new DiagnosticRunAttestation
         {
-            OperationId = intended.Id,
-            Id = id,
-            TargetFingerprint = workspace.Fingerprint,
-            Signature = failure?.Signature ?? (result.ExitCode == 0 ? null :
-                DiagnosticGrouper.CreateSignature("runtime", [], FirstNonEmpty(result.Error, result.Output))),
-            StateId = intended.StateId,
-            SliceId = intended.IntendedSliceId,
+            Id = CreateId("diagnostic"), ArtifactClass = "diagnostic", TargetFingerprint = string.Empty,
             StartedAt = startedAt,
-            CompletedAt = completedAt,
-            Command = [options.WinAppExecutable, .. arguments],
+            CompletedAt = result.CompletedAt,
             ExitCode = result.ExitCode,
-            StandardOutputPath = stdout,
-            StandardErrorPath = stderr
+            StandardOutputPath = result.OutputPath,
+            StandardErrorPath = result.ErrorPath
         };
-        StateClosureSeal.Sign(attestation);
-        await EnforcementStore.WriteAtomicAsync(
-            workspace.Target,
-            $"{directory}/attestation.json",
-            attestation,
-            cancellationToken);
-        await EnforcementStore.WriteAtomicAsync(
-            workspace.Target,
-            EnforcementStore.DiagnosticAttestationPath,
-            attestation,
-            cancellationToken);
-        if (result.ExitCode != 0 && failure is null)
-        {
-            var signature = attestation.Signature!;
-            var operationIndex = snapshot.Workflow!.Operations.FindLastIndex(operation =>
-                operation.Kind == WorkflowOperation.DiagnosticRun);
-            snapshot.Workflow.Operations[operationIndex] =
-                snapshot.Workflow.Operations[operationIndex] with { Signature = signature };
-        }
-        await AuthenticateOperationAsync(workspace, snapshot, attestation.Id, EnforcementStore.DiagnosticAttestationPath, cancellationToken);
-        if (result.ExitCode != 0 && failure is null)
-            await RecordAttemptAsync(workspace, "runtime", attestation.Signature!, snapshot.Workflow.Operations[^1], [stdout, stderr], cancellationToken);
-        var updated = await PrepareWorkspaceAsync(target, cancellationToken, _timeProvider, _windowOwnerResolver);
-        await WriteSnapshotAsync(updated.Target, EnforcementEvaluator.Evaluate(updated.Input), cancellationToken);
-        return attestation;
     }
 
     public Task<UiDevelopmentProbe> InvokeUiAsync(
@@ -370,13 +290,19 @@ public sealed partial class UwpEnforcementRunner
         CancellationToken cancellationToken = default) =>
         InvokeUiAsync(target, winAppExecutable, arguments, discriminatingEvidence, null, cancellationToken);
 
-    public async Task<UiDevelopmentProbe> InvokeUiAsync(
+    public Task<UiDevelopmentProbe> InvokeUiAsync(
         DirectoryInfo target,
         string winAppExecutable,
         IReadOnlyList<string> arguments,
         IReadOnlyList<string> discriminatingEvidence,
         string? stateId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        InvokeUiCoreAsync(target, winAppExecutable, arguments, discriminatingEvidence, stateId, null, cancellationToken);
+
+    private async Task<UiDevelopmentProbe> InvokeUiCoreAsync(
+        DirectoryInfo target, string winAppExecutable, IReadOnlyList<string> arguments,
+        IReadOnlyList<string> discriminatingEvidence, string? stateId, Workspace? prepared,
+        CancellationToken cancellationToken)
     {
         if (arguments.Count == 0)
         {
@@ -387,13 +313,10 @@ public sealed partial class UwpEnforcementRunner
 
         arguments = WinAppUiArguments.WithDefaultInspectDepth(arguments);
         var lockTarget = ResolveLockTarget(target);
-        await using var enforcementLock =
-            await EnforcementStore.AcquireLockAsync(
-                lockTarget,
-                cancellationToken);
-        var workspace = await PrepareWorkspaceAsync(
-            target,
-            cancellationToken, _timeProvider, _windowOwnerResolver);
+        await using var enforcementLock = prepared is null
+            ? await EnforcementStore.AcquireLockAsync(lockTarget, cancellationToken) : null;
+        var workspace = prepared ?? await PrepareWorkspaceAsync(
+            target, cancellationToken, _timeProvider, _windowOwnerResolver);
         var snapshot = EnforcementEvaluator.Evaluate(workspace.Input);
         await RequireNonterminalAsync(workspace.Target, snapshot, cancellationToken);
         var replayGate = snapshot.Gates.First(gate =>
@@ -577,15 +500,6 @@ public sealed partial class UwpEnforcementRunner
         StateClosureSeal.Sign(operation);
         await EnforcementStore.WriteAtomicAsync(workspace.Target, EnforcementStore.ProgressPath, snapshot.Workflow, cancellationToken);
         WorkflowOperationAuthentication.CommitHead(workspace.Target, previousHead, snapshot.Workflow.Operations);
-        if (arguments[0] == "inspect" && arguments.Contains("--json") && plannedState is not null &&
-            windowHandle is not null && result.ExitCode == 0 && !result.InfrastructureFailure)
-        {
-            await SurfaceComparisonArtifacts.CaptureAsync(
-                workspace.Target, _processRunner, _windowOwnerResolver, winAppExecutable,
-                windowHandle.Value, directory, stdout, "target", stateId,
-                workspace.Fingerprint, snapshot.Replay?.Id, cancellationToken);
-            await SurfaceComparisonArtifacts.WriteIndexAsync(workspace.Target, snapshot, cancellationToken);
-        }
         return probe;
     }
 
@@ -659,7 +573,6 @@ public sealed partial class UwpEnforcementRunner
         var updated = await PrepareWorkspaceAsync(target, cancellationToken, windowOwnerResolver: windowOwnerResolver);
         var recorded = EnforcementEvaluator.Evaluate(updated.Input);
         await WriteSnapshotAsync(updated.Target, recorded, cancellationToken);
-        await SurfaceComparisonArtifacts.WriteIndexAsync(updated.Target, recorded, cancellationToken);
         return recorded;
     }
 
@@ -737,7 +650,6 @@ public sealed partial class UwpEnforcementRunner
             cancellationToken, windowOwnerResolver: windowOwnerResolver);
         var snapshot = EnforcementEvaluator.Evaluate(updated.Input);
         await WriteSnapshotAsync(updated.Target, snapshot, cancellationToken);
-        await SurfaceComparisonArtifacts.WriteIndexAsync(updated.Target, snapshot, cancellationToken);
         return snapshot;
     }
 
@@ -1010,7 +922,7 @@ public sealed partial class UwpEnforcementRunner
             cancellationToken);
     }
 
-    private static List<string> BuildRunArguments(
+    internal static List<string> BuildRunArguments(
         string project,
         UwpEnforcementOptions options,
         params string[] mode)
@@ -1022,7 +934,7 @@ public sealed partial class UwpEnforcementRunner
         return arguments;
     }
 
-    private static List<string> BuildDiagnosticArguments(
+    internal static List<string> BuildDiagnosticArguments(
         string project,
         UwpEnforcementOptions options)
     {

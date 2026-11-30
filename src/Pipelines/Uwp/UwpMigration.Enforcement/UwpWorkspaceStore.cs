@@ -31,15 +31,22 @@ internal static class UwpWorkspaceStore
     internal static async Task<UwpWorkspaceFiles> LoadAsync(
         DirectoryInfo requestedTarget, CancellationToken cancellationToken)
     {
+        var files = await LoadReportAsync(requestedTarget, cancellationToken);
+        var (plan, error) = await EnforcementStore.TryLoadAsync<StatePlanDocument>(
+            files.Target, files.Report.Validation.StatePlan, cancellationToken);
+        return files with { StatePlan = plan, StatePlanError = error };
+    }
+
+    internal static async Task<UwpWorkspaceFiles> LoadReportAsync(
+        DirectoryInfo requestedTarget, CancellationToken cancellationToken)
+    {
         var target = ResolveTarget(requestedTarget);
         var reportPath = Path.Combine(target.FullName, "migration-report.json");
         var report = await MigrationReportStore.LoadAsync(reportPath, cancellationToken);
         if (report.SchemaVersion != MigrationReport.CurrentSchemaVersion)
             throw new InvalidDataException(
                 $"Unsupported migration-report schema {report.SchemaVersion}; expected {MigrationReport.CurrentSchemaVersion}.");
-        var (plan, error) = await EnforcementStore.TryLoadAsync<StatePlanDocument>(
-            target, report.Validation.StatePlan, cancellationToken);
-        return new(target, reportPath, report, plan, error);
+        return new(target, reportPath, report, null, null);
     }
 
     internal static async Task<UwpRuntimeEvidence> LoadRuntimeEvidenceAsync(

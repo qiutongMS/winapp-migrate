@@ -9,6 +9,28 @@ namespace UwpMigration.Enforcement;
 
 public static class TodoExecutionService
 {
+    public static async Task<IReadOnlyList<string>> RelatedTodoIdsAsync(
+        DirectoryInfo target, IEnumerable<DiagnosticGroup> diagnostics, CancellationToken cancellationToken = default)
+    {
+        var files = await UwpWorkspaceStore.LoadReportAsync(target, cancellationToken);
+        var locations = diagnostics.SelectMany(item => item.Locations).Select(Normalize)
+            .Where(path => path is not null).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return files.Report.Todos.Where(todo =>
+            todo.Locations.Select(location => location.Path).Concat(todo.TouchSet?.Paths ?? [])
+                .Select(Normalize).Any(path => path is not null && locations.Contains(path)))
+            .Select(todo => todo.Id).ToArray();
+
+        string? Normalize(string path)
+        {
+            var colon = path.LastIndexOf(':');
+            if (colon >= 0 && int.TryParse(path[(colon + 1)..], out _))
+                path = path[..colon];
+            var relative = Path.IsPathRooted(path) ? Path.GetRelativePath(files.Target.FullName, path) : path;
+            return EnforcementStore.TryResolveContainedPath(files.Target, relative, out var full, out _)
+                ? full : null;
+        }
+    }
+
     public const string ApproachSelected = "approach-selected";
     public const string Implementation = "implementation";
     public const string ApproachRejected = "approach-rejected";
@@ -71,6 +93,16 @@ public static class TodoExecutionService
             context.Report, context.Plan, assessments, context.Progress, surfaces);
     }
 
+    public static async Task<TodoStatusSummary> StatusAsync(
+        DirectoryInfo target, CancellationToken cancellationToken = default)
+    {
+        target = UwpWorkspaceStore.ResolveTarget(target);
+        await using var operationLock = await EnforcementStore.AcquireLockAsync(target, cancellationToken);
+        var context = await TodoExecutionProgressStore.LoadBookkeepingAsync(target, cancellationToken);
+        var assessments = context.Report.Todos.Select(todo => ImplementationAssessment(context, todo)).ToArray();
+        return TodoStatusService.Build(context.Report, null, assessments, context.Progress, []);
+    }
+
     public static async Task<TodoExecutionAssessment> RecordImplementationAsync(
         DirectoryInfo target,
         string todoId,
@@ -88,7 +120,7 @@ public static class TodoExecutionService
         var normalizedEvidence = NormalizeValues(evidence ?? []);
         await using var enforcementLock =
             await EnforcementStore.AcquireLockAsync(target, cancellationToken);
-        var context = await TodoExecutionProgressStore.LoadAsync(target, cancellationToken);
+        var context = await TodoExecutionProgressStore.LoadBookkeepingAsync(target, cancellationToken);
         var todo = FindTodo(context.Report, todoId);
         var progress = FindOrCreateProgress(context.Progress, todoId);
         progress.Attempt++;
@@ -96,10 +128,30 @@ public static class TodoExecutionService
             outcome == "implemented" ? "passed" : "failed", summary,
             failureSignature, retryCondition, normalizedEvidence);
         await TodoExecutionProgressStore.SaveAsync(target, context.Progress, cancellationToken);
-        using var verification = StateClosureSeal.BeginVerification();
-        return Assess(new TodoAssessmentSession(target, context,
-            await TargetFingerprint.ComputeAsync(target, cancellationToken),
-            WindowsWindowOwnerResolver.Instance, DateTimeOffset.UtcNow), todo);
+        return ImplementationAssessment(context, todo);
+    }
+
+    private static TodoExecutionAssessment ImplementationAssessment(TodoExecutionContext context, MigrationTodo todo)
+    {
+        var progress = context.Progress.Todos.SingleOrDefault(item => item.TodoId == todo.Id);
+        var latest = progress?.Events.Where(item => item.Kind is Implementation or ApproachRejected)
+            .MaxBy(item => item.Sequence);
+        var implemented = latest is not null
+            ? latest.Kind == Implementation && latest.Outcome == "passed"
+            : TerminalStatuses.Contains(todo.Status);
+        return new()
+        {
+            Todo = todo, ImplementationStatus = implemented ? "implemented" : "pending",
+            VerificationStatus = "not-assessed", VerificationScope = "implementation-bookkeeping",
+            Attempt = progress?.Attempt ?? 0,
+            History = progress?.Events.Where(item => item.Kind is Implementation or ApproachRejected)
+                .OrderBy(item => item.Sequence).ToList() ?? [],
+            HumanValidationItems = OutOfScopeHandoffs(todo),
+            NextOperation = implemented ? "acceptance" : "record-implementation",
+            NextCommand = implemented
+                ? "Finish the implementation round, then prepare the surface inventory and run explicit machine acceptance."
+                : $"Implement TODO '{todo.Id}' and record its implementation result; use uwp dev for build/run/UI debugging."
+        };
     }
 
     public static async Task<MigrationTodo> BindStateAsync(
@@ -279,12 +331,12 @@ public static class TodoExecutionService
                 : handoffs.Count > 0
                     ? "human-validation-required"
                     : "verified";
-        var next = pendingBindings.Count > 0
+        var next = implementationStatus == "pending"
+            ? ("record-implementation", $"Implement TODO '{todo.Id}' and record its implementation result; use uwp dev for debugging.")
+            : pendingBindings.Count > 0
             ? ("bind-surface", $"Bind completion check '{pendingBindings[0].Id}' to the actual required surface in the inventory; preserve its exact surface checks.")
             : verificationStatus == "human-validation-required"
             ? ("human-validation", "Hand off diagnostic UIA and out-of-scope obligations; do not retry tree matching as a machine gate.")
-            : implementationStatus == "pending"
-            ? ("record-implementation", $"Implement TODO '{todo.Id}' and record its implementation result; surface evidence does not prove business behavior.")
             : verificationStatus switch
             {
                 "failed" => ("repair-surface", "Repair the confirmed mapped surface failure, then capture current product evidence."),

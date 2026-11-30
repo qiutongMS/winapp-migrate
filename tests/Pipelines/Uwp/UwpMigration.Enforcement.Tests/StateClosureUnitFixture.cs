@@ -72,16 +72,8 @@ public sealed partial class EnforcementEvaluatorTests
         });
         ContractTestAuthority.SealOperations(progress, root);
         EnforcementStore.WriteAtomicAsync(root, EnforcementStore.ProgressPath, progress).GetAwaiter().GetResult();
-        var attestation = StateClosureProtocol.Derive(root, state, replay, [probe.ArtifactPath], input.GeneratedAt, input.WindowOwnerResolver);
-        StateClosureSeal.Sign(attestation);
-        state.Target.Status = "passed";
-        state.Target.VerificationLevel =
-            StateVerificationLevel.SurfaceParityVerified;
-        state.Target.Evidence = attestation.Evidence;
-        state.Target.TreeEvidence = attestation.TargetTreeEvidence;
-        state.Target.Attestation = StateClosureProtocol.AttestationPath(state.Id);
-        state.Comparison.Status = "verified";
-        EnforcementStore.WriteAtomicAsync(root, state.Target.Attestation, attestation).GetAwaiter().GetResult();
+        var attestation = StateClosureProtocol.RecordAsync(root, state, replay, [probe.ArtifactPath],
+            input.GeneratedAt, input.WindowOwnerResolver!, default).GetAwaiter().GetResult();
         foreach (var path in attestation.Evidence)
             File.SetLastWriteTimeUtc(System.IO.Path.Combine(root.FullName, path), input.GeneratedAt.UtcDateTime);
     }
@@ -108,8 +100,17 @@ public sealed partial class EnforcementEvaluatorTests
         build.StandardErrorSha256 = StateClosureProtocol.FileHash(root, build.StandardErrorPath);
         replay.StandardOutputSha256 = StateClosureProtocol.FileHash(root, replay.StandardOutputPath);
         replay.StandardErrorSha256 = StateClosureProtocol.FileHash(root, replay.StandardErrorPath);
-        StateClosureSeal.Sign(build);
-        StateClosureSeal.Sign(replay);
+        if (!StateClosureSeal.Verify(build))
+        {
+            build.Id = "unit-build-" + Guid.NewGuid().ToString("N");
+            StateClosureSeal.Sign(build);
+        }
+        replay.BuildAttestationId = build.Id;
+        if (!StateClosureSeal.Verify(replay))
+        {
+            replay.Id = "unit-replay-" + Guid.NewGuid().ToString("N");
+            StateClosureSeal.Sign(replay);
+        }
         EnforcementStore.WriteAtomicAsync(root, EnforcementStore.BuildAttestationPath, build).GetAwaiter().GetResult();
         EnforcementStore.WriteAtomicAsync(root, EnforcementStore.ReplayAttestationPath, replay).GetAwaiter().GetResult();
         var (progress, _) = EnforcementStore.TryLoadAsync<WorkflowProgress>(root, EnforcementStore.ProgressPath).GetAwaiter().GetResult();

@@ -498,7 +498,6 @@ public sealed partial class RunnerAcceptanceTests
             {
                 "run",
                 fixture.ProjectPath,
-                "--no-build",
                 "--debug-output"
             },
             process.Calls[2]);
@@ -511,10 +510,10 @@ public sealed partial class RunnerAcceptanceTests
             await File.ReadAllTextAsync(fixture.Path(
                 attestation.StandardErrorPath)));
         Assert.AreEqual(
-            MigrationArtifactClass.DevelopmentProbe,
+            "diagnostic",
             attestation.ArtifactClass);
         Assert.AreEqual(MigrationArtifactClass.Producer, attestation.Producer);
-        Assert.IsTrue(File.Exists(fixture.Path(
+        Assert.IsFalse(File.Exists(fixture.Path(
             EnforcementStore.DiagnosticAttestationPath)));
     }
 
@@ -914,8 +913,11 @@ public sealed partial class RunnerAcceptanceTests
 
         Assert.AreEqual("passed", closed.Status);
         Assert.AreEqual(
-            "verified",
+            "pending",
             (await fixture.LoadReportAsync()).Todos.Single().Status);
+        var assessed = (await TodoExecutionService.AssessAsync(
+            fixture.Root, "UWMIG001", TestWindowOwnerResolver.Shared)).Single();
+        Assert.IsTrue(assessed.HumanValidationItems.Any(item => item.TodoId == "UWMIG001"));
     }
 
     [TestMethod]
@@ -1063,6 +1065,12 @@ public sealed partial class RunnerAcceptanceTests
         }
 
         var synchronized = await UwpEnforcementRunner.SynchronizeReportAsync(fixture.Root, TestWindowOwnerResolver.Shared);
+        if (invalidEvidence == "source-tree")
+        {
+            Assert.AreEqual("passed", synchronized.Status);
+            Assert.IsTrue(synchronized.StateVerifications.Single().IsReachable);
+            return;
+        }
         Assert.AreEqual("blocked", synchronized.Status);
         Assert.AreEqual("unverified", synchronized.StateVerifications.Single().Level);
         Assert.AreEqual("unverified", (await fixture.LoadReportAsync()).Validation.ParityStatus);
@@ -1084,11 +1092,11 @@ public sealed partial class RunnerAcceptanceTests
             fixture.Root, ".migration-evidence/state-plan.json", plan);
 
         var synchronized = await UwpEnforcementRunner.SynchronizeReportAsync(fixture.Root, TestWindowOwnerResolver.Shared);
-        Assert.AreEqual("blocked", synchronized.Status);
-        Assert.AreEqual("unverified", synchronized.StateVerifications.Single().Level);
-        StringAssert.Contains(synchronized.StateVerifications.Single().Reason, "outside.json");
+        Assert.AreEqual("passed", synchronized.Status);
+        Assert.IsTrue(synchronized.StateVerifications.Single().IsReachable);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            UwpComparisonService.CompareAsync(fixture.Root, "../outside.json", plan.States[0].Target.TreeEvidence!));
         var report = await fixture.LoadReportAsync();
-        Assert.AreEqual("unverified", report.Validation.SourceBaseline.Status);
         Assert.AreEqual("unverified", report.Validation.ParityStatus);
         Assert.IsFalse(File.Exists(fixture.Path(".migration-evidence/target/state-1-ui.json")));
     }
