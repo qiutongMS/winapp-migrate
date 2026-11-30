@@ -1,5 +1,7 @@
 # UWP pipeline reference
 
+**Experiment T:** this branch exposes repair-first development and explicit target reachability acceptance. `source inventory` remains available; source runtime/UIA comparison and `closure bind-source` are unavailable. The following reference describes shared product internals; use the profile Skill and CLI help for the exposed workflow.
+
 This is the detailed command and evidence reference. Start with the
 [repository code guide](../README.md) for architecture, entrypoints, and
 developer commands. For the agent's migration procedure, read the

@@ -1,5 +1,7 @@
 # WinApp Migrate
 
+**Experiment T:** this branch retains repair-first development and explicit target reachability acceptance, including original source definition inventory. Source run/capture/diagnose/compare and source route binding are not registered. Shared product code below does not expose those excluded CLI capabilities; use the profile Skill and `--help`.
+
 WinApp Migrate moves existing Windows applications to WinUI 3 and the Windows
 App SDK through versioned migration pipelines. The current pipeline supports
 C# UWP applications. This repository contains the agent Skill, deterministic

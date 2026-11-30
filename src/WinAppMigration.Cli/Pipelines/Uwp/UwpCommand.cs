@@ -13,7 +13,7 @@ internal sealed class UwpCommand : Command
         MechanicalMigration.Engine engine,
         IMsBuildProjectItemEvaluator msBuildProjectItemEvaluator,
         IEnforcementProcessRunner enforcementProcessRunner)
-        : base("uwp", "Migrate a C# UWP application to WinUI 3.")
+        : base("uwp", "EXPERIMENT T: repair-first migration and explicit target acceptance; source/UIA diagnostics disabled.")
     {
         Subcommands.Add(new MigrateCommand(engine));
         Subcommands.Add(new MigrateVerifyCommand(msBuildProjectItemEvaluator));

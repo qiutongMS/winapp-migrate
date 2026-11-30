@@ -3,15 +3,15 @@ name: uwp-to-winapp
 description: "Use immediately when migrating, porting, or converting a C# UWP app to WinUI 3 or the Windows App SDK, including projects using Windows.UI.Xaml or UWP Package.appxmanifest files. C++/WinRT and Visual Basic UWP migrations are out of scope."
 ---
 
-# UWP to WinApp migration
+# UWP to WinApp migration - T experiment
 
 Preserve the application; do not redesign it. Keep every page, control, resource, helper, and navigation destination unless authoritative platform evidence proves that WinUI 3 has no desktop equivalent. Preserve consumed values, events, bindings, asynchronous completion, errors, and lifetime behavior; empty shims are not replacements.
 
 Use `winapp-migrate uwp` for conversion, TODOs, development, and explicit acceptance. Do not invoke raw `winapp run`, `winapp build`, or `winapp ui`. The tool owns report facts, process identity, evidence validation, and verdicts; the agent owns source understanding, target implementation, and navigation recipes. Keep app-specific adapters in the migrated solution, not in the migration tools.
 
-The default order is **mechanical conversion -> TODO repair -> machine acceptance -> concrete feedback and repair**. Ordinary repair/build/run/UI work must not wait for a surface plan, proof binding, source baseline, or acceptance checkpoint. Source/UIA comparison is an optional diagnostic, not another phase before repair.
+The default order is **mechanical conversion -> TODO repair -> machine acceptance -> concrete feedback and repair**. Ordinary repair/build/run/UI work must not wait for a surface plan, proof binding, source baseline, or acceptance checkpoint. This profile retains `source inventory` but does not expose source run/capture/diagnose/compare or `closure bind-source`.
 
-Machine acceptance is **UI Surface Reachability**: current mechanical/analyzer build and stable canonical launch, complete required/excluded source inventory and mapping, and authenticated target reachability with observed destination identity landmarks for every required surface. UIA tree comparison is optional diagnostic evidence, not a hard gate: semantically equivalent UWP and WinUI interfaces need not expose matching provider trees. Behavioral, pixel, lifecycle, restoration, timing, pointer-input, accessibility-quality, and business-logic equivalence remain separate validation obligations, not permission to omit implementation.
+Machine acceptance is **UI Surface Reachability**: current mechanical/analyzer build and stable canonical launch, complete required/excluded source inventory and mapping, and authenticated target reachability with observed destination identity landmarks for every required surface. Source/UIA comparison is unavailable in this profile; semantically equivalent UWP and WinUI interfaces need not expose matching provider trees. Behavioral, pixel, lifecycle, restoration, timing, pointer-input, accessibility-quality, and business-logic equivalence remain separate validation obligations, not permission to omit implementation.
 
 Use `winapp-migrate --version` and the relevant command's `--help` to inspect the installed CLI. Let the tool validate artifact versions and report missing prerequisites; do not hand-edit mechanically owned report fields or derived evidence.
 
@@ -103,21 +103,10 @@ Repair independently established application failures through existing TODOs, th
 
 For an incomplete handoff, use `closure assess` or non-strict `closure finalize` to preserve honest current results. The product's completion checkpoint, not the model's final response, determines machine completion.
 
-## 4. Use source/UIA diagnostics only when useful
+## 4. Report bounded acceptance honestly
 
-Source diagnostics are available without a target acceptance plan and after acceptance completes:
-
-```powershell
-winapp-migrate uwp source run "<target>"
-winapp-migrate uwp source capture "<target>" -- inspect -w <source-hwnd> --json
-winapp-migrate uwp source compare "<target>" --source-tree "<source-stdout.log>" --target-tree "<target-stdout.log>"
-winapp-migrate uwp dev ui "<target>" -- screenshot -w <target-hwnd> --output ".migration-evidence\development\target.png"
-```
-
-Comparison evaluates caller-selected trees and records hashes, rules, and diagnostics; it does not itself establish capture provenance or alter target acceptance. Source captures retain their own authenticated source/run/window provenance. If an immutable route-bound baseline is needed, use explicit `closure bind-source` with the complete ordered source trace. A zero-action startup uses one inspect receipt; existing bindings remain immutable for source diagnostics, not target prerequisites.
-
-Screenshots are explicit requests only, not automatically attempted on inspect, recording, or finalization. Missing source captures, UIA mismatches, and incomparable trees alone do not call for extra builds, repeated captures, or app repairs. Never infer a UIA tree from source code or substitute a screenshot for a tree.
+Source/UIA diagnostics are unavailable in this profile. Do not attempt to collect source receipts, bind a source route, compare trees, or require a comparison verdict. If useful, explicitly request a target screenshot with `dev ui -- screenshot -w <target-hwnd> --output ".migration-evidence\development\target.png"`; it is diagnostic only.
 
 When the host decides to end iteration, record its budget, no-progress, or external-blocker decision with `closure stop --reason <reason>`. The stopped result remains incomplete, retains outstanding gates, and returns nonzero; the tool does not choose the host's limits or treat stopping as success.
 
-Report the `ui-surface-reachability` scope, any explicitly collected UIA diagnostics, every human-validation item, remaining implementation obligations/findings, and excluded surfaces with reasons. Unperformed comparisons remain not assessed. Out-of-scope obligations do not become verified when machine acceptance passes; do not claim complete app equivalence.
+Report the `ui-surface-reachability` scope, every human-validation item, remaining implementation obligations/findings, and excluded surfaces with reasons. Source/UIA comparisons remain not assessed. Out-of-scope obligations do not become verified when machine acceptance passes; do not claim complete app equivalence.
