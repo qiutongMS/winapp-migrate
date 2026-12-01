@@ -324,7 +324,8 @@ public static partial class MechanicalMigration
 
             // ── 2. Preserve UWP .csproj / .appxmanifest under .uwp-source/ ───────
             PreserveUwpReferences(sourceRoot, targetRoot, preservedStartup, report);
-            AddSourceBuildContractTodo(sourceRoot, sourceProject, preservedBuildFiles, report);
+            AddSourceBuildContractTodo(
+                sourceRoot, sourceProject, preservedBuildFiles, copied.Concat(preservedStartup), report);
             var rootedStartupFiles = 0;
             foreach (var startup in new[] { "App.xaml.cs", "MainWindow.xaml.cs" })
             {
