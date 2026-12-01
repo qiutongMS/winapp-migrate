@@ -175,9 +175,26 @@ public static partial class MechanicalMigration
         private static string SourceProjectEvidencePath(string relative) =>
             IsOutsideRoot(relative) ? ".uwp-source" : NormalizePath(Path.Combine(".uwp-source", relative + ".reference"));
 
+        private static bool HasKnownXamlCompilationOwnership(
+            string sourceRoot, string sourceProject, XElement item, HashSet<string> ownedXamlFiles) =>
+            IsDirectProjectItemDeclaration(item)
+            && !item.DescendantsAndSelf().Any(HasConditionalOrChooseContext)
+            && !HasRawProjectExpression(item)
+            && TryNormalizeSourceItemTargetPath(
+                sourceRoot, sourceProject, (string?)item.Attribute("Include"), out var relative)
+            && ownedXamlFiles.Contains(relative)
+            && (IsProjectElement(item, "Page") && !IsScaffoldStartupFile(relative)
+                || IsProjectElement(item, "ApplicationDefinition")
+                    && relative.Equals("App.xaml", StringComparison.OrdinalIgnoreCase));
+
         private static void AddSourceBuildContractTodo(
-            string sourceRoot, string? sourceProject, IEnumerable<string> preservedFiles, MigrationReport report)
+            string sourceRoot, string? sourceProject, IEnumerable<string> preservedFiles,
+            IEnumerable<string> ownedSourceFiles, MigrationReport report)
         {
+            var ownedXamlFiles = ownedSourceFiles
+                .Where(path => path.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase))
+                .Select(NormalizePath)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var locations = preservedFiles.Select(relative => new MigrationLocation
                 { Path = NormalizePath(Path.Combine(".uwp-source", relative + ".reference")) }).ToList();
             if (sourceProject is not null)
@@ -188,7 +205,9 @@ public static partial class MechanicalMigration
                     || ClosureRelevantProperties.Contains(element.Name.LocalName)
                     || element.Name.LocalName is "Compile" or "Page" or "ApplicationDefinition" or "None"
                         && ReadProjectItemMetadata(element).Any(metadata =>
-                            metadata.Name is not ("DependentUpon" or "DesignTime" or "DesignTimeSharedInput" or "AutoGen" or "SubType" or "Visible")))
+                            metadata.Name is not ("DependentUpon" or "DesignTime" or "DesignTimeSharedInput" or "AutoGen" or "SubType" or "Visible")
+                            && !(metadata.Name == "Generator" && metadata.Value.Trim() == "MSBuild:Compile"
+                                && HasKnownXamlCompilationOwnership(sourceRoot, sourceProject, element, ownedXamlFiles))))
                     .Select(element => ProjectItemLocation(sourceRoot, sourceProject, element)));
             }
             if (locations.Count == 0)
