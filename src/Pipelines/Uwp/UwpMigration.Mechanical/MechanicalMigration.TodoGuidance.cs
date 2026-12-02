@@ -268,6 +268,9 @@ public static partial class MechanicalMigration
                 .ToList();
 
         private static MigrationTodo CreateProjectDependenciesTodo(
+            string sourceRoot,
+            string targetRoot,
+            IReadOnlyList<string> sourceFiles,
             IReadOnlyList<string> sourceProjects,
             MigrationDependencyAnalysis dependencyAnalysis)
         {
@@ -292,14 +295,8 @@ public static partial class MechanicalMigration
                         + (string.IsNullOrWhiteSpace(package.Condition)
                             ? "."
                             : $" under condition '{package.Condition}'."),
-                    Locations =
-                    [
-                        new()
-                        {
-                            Path = SourceProjectEvidencePath(package.SourceProject),
-                            Line = package.Line
-                        }
-                    ]
+                    Locations = DependencyDeclarationLocations(
+                        sourceRoot, targetRoot, package.SourceProject, package.Line)
                 });
             }
             foreach (var (projectReference, index) in dependencyAnalysis.ProjectReferences
@@ -312,14 +309,8 @@ public static partial class MechanicalMigration
                     Id = $"project-reference:{index}",
                     Summary =
                         $"Project reference '{projectReference.Include}' from '{projectReference.SourceProject}' resolves as '{projectReference.ResolvedPath ?? "<unresolved>"}' with resolution '{projectReference.ResolutionStatus}', compatibility '{projectReference.CompatibilityStatus}', and outsideSourceRoot={projectReference.OutsideSourceRoot.ToString().ToLowerInvariant()}.",
-                    Locations =
-                    [
-                        new()
-                        {
-                            Path = SourceProjectEvidencePath(projectReference.SourceProject),
-                            Line = projectReference.Line
-                        }
-                    ]
+                    Locations = DependencyDeclarationLocations(
+                        sourceRoot, targetRoot, projectReference.SourceProject, projectReference.Line)
                 });
             }
             foreach (var (issue, index) in dependencyAnalysis.Issues
@@ -332,10 +323,8 @@ public static partial class MechanicalMigration
                     Id = $"dependency-inspection-issue:{index}",
                     Summary =
                         $"Dependency inspection issue '{issue.Kind}' affects '{issue.SourceProject}': {issue.Reason}",
-                    Locations =
-                    [
-                        new() {                         Path = SourceProjectEvidencePath(issue.SourceProject) }
-                    ]
+                    Locations = DependencyDeclarationLocations(
+                        sourceRoot, targetRoot, issue.SourceProject, null)
                 });
             }
             if (facts.Count == 0)
@@ -347,6 +336,11 @@ public static partial class MechanicalMigration
                         $"Dependency analysis inspected {dependencyAnalysis.Projects.Count} source project(s) and found no package/project references or inspection issues.",
                     Locations = locations
                 });
+            }
+            if (dependencyAnalysis.PackageReferences.Count > 0
+                || dependencyAnalysis.ProjectReferences.Count > 0)
+            {
+                facts.AddRange(CreateDependencyConsumerFacts(sourceRoot, targetRoot, sourceFiles));
             }
             return new MigrationTodo
             {
@@ -429,7 +423,8 @@ public static partial class MechanicalMigration
                                 "Use a target-compatible package or project only when its consumed contract is compatible.",
                             Actions =
                             [
-                                "Compare consumed source members, events, async behavior, and ownership assumptions.",
+                                "Start at the dependency-consumer facts and preserved source declarations. They are bounded syntax hints, not package/type binding or reachability proof; inspect omitted and code-only consumers as well.",
+                                "Compare actual consumed properties, binding direction, events, awaited results, synchronous cancellation, ownership and teardown before choosing a compatible release.",
                                 "Reference the compatible target dependency and verify each affected feature."
                             ],
                             Preconditions =
@@ -449,8 +444,9 @@ public static partial class MechanicalMigration
                                 "Use a target-owned adapter, maintainable source port, or equivalent implementation for an incompatible contract.",
                             Actions =
                             [
-                                "Define the minimum consumed source invariant.",
-                                "Implement the compatibility boundary in the migrated solution and validate it through its consumers."
+                                "Follow dependencyAnalysis project references to port leaf libraries before integrating their consumers. Keep the target graph contained; do not activate the source UWP projects unchanged.",
+                                "Use the cited XAML attributes and callback/member locations to write down the minimum consumed contract: two-way updates, provider registration, synchronous results/cancellation, errors and owner lifetime where present.",
+                                "Compile the target-owned libraries, then integrate and exercise each affected feature. Library compilation is an intermediate checkpoint, not evidence that bindings, callbacks or runtime assets work."
                             ],
                             Preconditions =
                             [
@@ -460,18 +456,35 @@ public static partial class MechanicalMigration
                             [
                                 "Type-shaped shims can compile while dropping events, state changes, errors, or lifetime behavior."
                             ]
+                        },
+                        new()
+                        {
+                            Id = "port-browser-backed-control",
+                            Summary = "Preserve a browser-backed control's consumed contract when a compatible target implementation is unavailable.",
+                            Preconditions = ["Source inspection confirms a browser-backed control and identifies its actual app-facing consumers; this route is not required for unrelated dependencies."],
+                            Actions =
+                            [
+                                "Preserve the real runtime assets and their packaged/deployed paths. For WinUI WebView2, await EnsureCoreWebView2Async on the owning UI thread before configuring navigation or messaging; do not block that thread with Result or Wait. See https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/webview2.",
+                                "Trace source-to-control and control-to-source text/state changes, provider registration, completion/hover callbacks, and error propagation where consumed. Preserve ordering, awaited results and loop prevention rather than implementing only matching type signatures.",
+                                "If JavaScript interop is needed, distinguish the selected .NET and WinRT projection routes; do not assume their host-object APIs are interchangeable. See https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/winrt-from-js. An asynchronous message round trip cannot directly implement a source callback that synchronously returns Handled or a cancellation result.",
+                                "Scope initialization and event subscriptions to the live control/document. Detach handlers and reject stale callbacks on close/replacement; exercise edit-to-preview, reverse updates, callbacks, and close/reopen without duplicate events or an endless loading state."
+                            ],
+                            Risks = ["A navigated WebView or a visible editor shell can still lack initialized content, bidirectional state, callbacks or correct teardown."]
                         }
                     ],
                     ForbiddenShortcuts =
                     [
                         "Do not delete a dependency or linked item solely to obtain a clean build.",
                         "Do not substitute a similarly named package without comparing the consumed contract.",
-                        "Do not keep target project references to source-checkout or machine-specific paths."
+                        "Do not keep target project references to source-checkout or machine-specific paths.",
+                        "Do not replace a real dependency with an empty editor, no-op provider or type-shaped shim.",
+                        "Do not silently replace synchronous cancellation or return semantics with fire-and-forget asynchronous messages."
                     ],
                     CompletionConditions =
                     [
                         "Every source package and project reference has a recorded target compatibility decision.",
                         "Every consumed dependency contract is implemented by the selected target dependency, adapter, port, or equivalent.",
+                        "Exercise affected binding directions, awaited results, callbacks, errors and close/reopen lifetimes against the source contract. Build success and UIA reachability alone do not prove these behaviors; record untested behavior explicitly.",
                         "The target project graph is contained and the analyzer-enabled build succeeds."
                     ],
                     CompletionChecks =
