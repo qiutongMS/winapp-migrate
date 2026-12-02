@@ -79,10 +79,7 @@ public sealed class TodoExecutionAssessment
     public required string VerificationStatus { get; set; }
 
     [JsonPropertyName("verificationScope")]
-    public string VerificationScope { get; init; } = "declared-project-and-ui-surface-checks";
-
-    [JsonPropertyName("surfaces")]
-    public List<TodoSurfaceAssessment> Surfaces { get; set; } = [];
+    public string VerificationScope { get; init; } = "implementation-bookkeeping";
 
     [JsonPropertyName("attempt")]
     public int Attempt { get; set; }
@@ -98,33 +95,6 @@ public sealed class TodoExecutionAssessment
 
     [JsonPropertyName("nextCommand")]
     public required string NextCommand { get; set; }
-}
-
-public sealed class TodoSurfaceAssessment
-{
-    [JsonPropertyName("surfaceId")]
-    public required string StateId { get; set; }
-
-    [JsonPropertyName("status")]
-    public required string Status { get; set; }
-
-    [JsonPropertyName("checkIds")]
-    public List<string> AssertionIds { get; set; } = [];
-
-    [JsonPropertyName("reason")]
-    public string? Reason { get; set; }
-
-    [JsonPropertyName("targetFingerprint")]
-    public string? TargetFingerprint { get; set; }
-
-    [JsonPropertyName("failureSignature")]
-    public string? FailureSignature { get; set; }
-
-    [JsonPropertyName("evidence")]
-    public List<string> Evidence { get; set; } = [];
-
-    [JsonPropertyName("comparisonDiagnostics")]
-    public List<SurfaceComparisonDiagnostic> ComparisonDiagnostics { get; set; } = [];
 }
 
 public sealed class TodoStatusSummary

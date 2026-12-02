@@ -1,291 +1,87 @@
 # UWP pipeline reference
 
-**Experiment M:** this branch exposes mechanical migration, TODO bookkeeping, and development build/run/UI only. Machine acceptance, surface binding, and source/UIA diagnostics are unavailable. The following reference describes shared product internals, not commands available in this profile; the profile Skill and CLI help define the exposed workflow.
+Start with the [repository code guide](../README.md) for entry points and developer commands, and the [UWP Skill](../plugins/winapp-migrate/skills/uwp-to-winapp/SKILL.md) for the agent procedure.
 
-This is the detailed command and evidence reference. Start with the
-[repository code guide](../README.md) for architecture, entrypoints, and
-developer commands. For the agent's migration procedure, read the
-[UWP Skill](../plugins/winapp-migrate/skills/uwp-to-winapp/SKILL.md).
+The product performs mechanical conversion, TODO repair bookkeeping, and target development. It does not implement machine acceptance, source execution/capture/comparison, surface plans, or a proof-based completion workflow.
 
 ## Host prerequisites
 
-Running a classic UWP source baseline requires:
+Use Windows, the .NET 10 SDK, PowerShell 7, and released WinApp CLI v0.8.0 or later. The migrated target additionally needs the Windows SDK, Windows App SDK, deployment model and permissions selected by that project.
 
-- Windows 10 or Windows 11 with an active interactive desktop.
-- Visual Studio with the **Universal Windows Platform development** workload,
-  including Visual Studio MSBuild and the UWP build tools.
-- A Windows 10 SDK compatible with the source project's
-  `TargetPlatformMinVersion`. The source gateway prefers the project's exact
-  `TargetPlatformVersion` when installed, otherwise it selects the newest
-  compatible installed UAP SDK.
-- Developer Mode, or an equivalent policy that permits trusted app
-  sideloading.
-- NuGet connectivity for restore when required framework packages are not
-  already cached.
-- Released WinApp CLI v0.8.0 or later, available through `--winapp`,
-  `WINAPP_MIGRATE_WINAPP_PATH`, or PATH.
+Development resolves WinApp CLI from `--winapp`, `WINAPP_MIGRATE_WINAPP_PATH`, or PATH, in that order. The product does not build or launch the original classic UWP app; inspecting that source at runtime requires a separate workflow and its own prerequisites.
 
-`winapp-migrate` owns classic UWP project detection, SDK selection, Visual
-Studio MSBuild restore/build, loose AppX layout resolution, and preparation of
-restored UWP framework dependencies. It then passes the existing loose layout
-to released WinApp CLI for staging, registration, activation, diagnostics, and
-UI automation. WinApp CLI does not need classic UWP `.csproj` build support.
-
-## Commands and pipeline artifacts
-
-The UWP pipeline owns schema 1.7 reports, source and dependency inventory,
-activation declarations, safe filesystem handling, deterministic XAML and C#
-transforms, residual findings, target-project graph verification, MSBuild item
-evaluation, and the six explicit project-item decision strategies.
-
-Schema 1.7 also emits structured TODO guidance: authoritative detection facts remain separate from provisional classification, strategies are non-exhaustive, completion checks and touch/conflict sets are typed, and TODO origin distinguishes mechanically predicted from runtime-discovered migration work. Invalid TODO IDs, origins, discoveries, or classifications fail closed. See [the migration TODO workflow](../plugins/winapp-migrate/skills/uwp-to-winapp/SKILL.md#2-implement-migration-todos).
-
-The default order is mechanical conversion -> TODO repair with development tools -> explicit machine acceptance -> concrete feedback and repair. Source/UIA comparison is optional; repair needs no acceptance plan, source capture, sealed inventory, or surface binding.
-
-## Mechanical safety and supported inventory profile
-
-Mechanical input is one explicit entry directory, not arbitrary solution discovery: at most one top-level C# project and one top-level Windows foundation manifest are accepted, and project XML is checked before scaffold writes. A manifest-backed partial inventory or a manifest-less project explicitly declaring UAP is supported, but neither establishes a runnable source baseline; unrelated projects, ambiguous entries and arbitrary `<Project/>` inputs are rejected. Nested project files are preserved as references, not silently incorporated into the entry compilation.
-
-The official `winui` template owns target SDK, minimum OS, package identity and desktop bootstrap. `UWMIG020` records declared target profile facts and requires evaluated version/deployment decisions before feature prescriptions. Packaged and unpackaged activation or versioned background/OAuth/capture support must be checked against the selected release; historical unsupported lists are not a universal policy. MessageDialog ownership/initialization can remain valid; ContentDialog, MVVM, HTTP, navigation and binding modernization are optional choices, not mechanical requirements.
-
-C# namespace edits use syntax nodes and project declaration/shadow guards, not whole-file replacement; emitted platform namespace/type references are rooted where necessary. Scaffold root qualification leaves application namespace declarations and their matching XAML identities unchanged, including names under Microsoft.UI or Microsoft.Windows. Literals, comments, XAML text and ordinary business resource keys remain unchanged. XAML edits are restricted to actual namespace declarations, and `.resw` edits to recognized WinRT attached-property key syntax. These are conservative syntax-based migration rules, not a general semantic compiler or proof that every SDK API maps one-to-one. Reflection/serialized type text receives provisional `UWMIG019` consumer review, not a substring-based compatibility failure or an instruction to rename business data.
-
-The mechanical dispatcher rewrite is limited to a proven Page's `this`/unqualified inherited access with no conflicting source or partial members; other receivers and callback dispatch remain TODOs. RunAsync is not blindly replaced with TryEnqueue: owner, ordering, await completion, errors, enqueue rejection and cancellation require source-specific evidence. Unknown encodings are not repaired by lossy decoding; source bytes are retained and inspection failures are visible. Window/view, display, picker and selector guidance distinguishes detection from API identity, effective resource scope, branch reachability and SDK-specific behavior.
-
-Physical preservation is separate from active SDK item ownership. Classic explicit Compile/Page declarations and the supported literal/recursive forms establish source activity; inactive, nested-project, conditional or otherwise unproven build inputs and Directory.Build/Directory.Packages controls are held under `.uwp-source` rather than activated by SDK globs. SDK default Compile ownership is not inferred when source exclusion properties, conditional/default-item switches or custom build controls make it uncertain; reliable explicit inclusions remain independent of default exclusions. This can defer valid default-owned files until an explicit port rather than risk activating excluded source. Conflicting MainWindow definitions and potentially rebinding callers/code-behind pairs are retained as references until an explicit port preserves their original Page/type/content intent alongside the target Window bootstrap. `UWMIG018` is the semantic source-build obligation for custom imports/properties, ownership and startup collisions; use the TODO workflow, not `decide-project-item`, for these construction decisions.
-
-Content/PRIResource accounting retains attribute/element metadata, refuses unknown operation/conditional semantics and duplicate declarations, and verifies the same authoritative evaluated path, metadata and unique ownership facts used by explicit decisions. A `.resw` extension alone does not prove default PRI ownership. Stable item identity includes ancestor and ordered Choose context, so semantic source changes reopen decisions; strengthened identity may require re-review of decisions from older implementations. `sourceDeclaration` and `sourceContext` preserve the current original-source declaration and branch evidence for deferred items, without executing source imports.
-
-The target graph queries evaluated ProjectReference edges recursively as well as checking discovered nested default-item roots. Missing/external references and accidental SDK compilation/generation overlap remain failures; legitimate shared None/content and intentionally linked/explicit shared sources are not inherently errors. Default-item checks are bounded to recognized SDK definition origins; unusual SDK/build providers still require the target profile and build review rather than a blanket single-physical-owner policy.
-
-TODO and guidance locations refer to target-relative evidence, normally `.uwp-source/<original-relative-path>.reference` for preserved source files; activation analysis's explicitly named source locations and dependency project names retain original-source-root identity. The preserved files are historical snapshots, while current project-item declaration/context facts come from `source.root`; do not assume they are identical after source edits or overwrite a frozen source baseline. Binary Reference/HintPath declarations and excluded DLL assets are explicit dependency evidence. Public `.cer` files are not private signing keys and their runtime/trust use is reviewed; private key material remains excluded.
-
-Inventory counts describe path disposition for eligible inventoried files, not byte equality, complete opaque-directory coverage, active compilation or behavioral equality. `inventory.coverageStatus` and `uninspectedSourcePaths` explicitly expose source-root-relative reparse paths that were not traversed, with `UWMIG022` scope review. Target inspection failures prevent a clean mechanical result. `--portable-report` relocates target-root addressing only; it does not remove the source checkout dependency, make all evidence portable, or establish byte-for-byte reproducibility.
-
-Creation can retain semantic TODOs and is not compatibility or behavioral acceptance. Verification checks current known incompatible contracts, evaluated project items, graph obligations and inspection failures; passing it does not prove compilation, resource precedence, activation payloads, side effects or runtime behavior. Resource/startup TODOs require separate semantic review in addition to surface binding. UIA structure proves neither resource/lifecycle equality nor picker selection/cancellation. Persisted UIA-only resource/startup contracts remain readable and usable; assessment derives a human-validation handoff for missing semantic review without rewriting their completion contracts or frozen source baseline. Passing UIA alone cannot automatically verify those TODOs.
-
-### Mechanical test portfolio
-
-Keep the behavioral matrix for aliases/shadows/interpolation, encoding, metadata and conditional identity, decision reopen, graph exclusions, path/link safety, report locks and process cancellation. CLI template/evaluator doubles test orchestration contracts, not real UWP/WinUI acceptance; the historical `MigrationAcceptance` tag alone is not runtime evidence. The shared source fixture models a classic UAP project rather than a WinUI target, and the template projection retains typed Application/Window bootstrap assignment. Focused safety tests independently cover business-string preservation, receiver identity, unsupported encodings, semantic TODO shape and startup/inactive ownership, with selected real MSBuild reference/metadata/PRI checks and transformed-code compilation. Shared template setup is consolidated instead of multiplying whole-create fixtures; compiled contract stubs establish C# binding/grammar only, and real app SDK builds remain a separate validation boundary.
-
-## Command syntax
+## Commands
 
 ```text
 winapp-migrate uwp create <source> --output <target>
-winapp-migrate uwp verify <target>
+winapp-migrate uwp verify <target> [--target-project <relative-project-path>]
 winapp-migrate uwp decide-project-item <target> <item> <strategy> <rationale>
-winapp-migrate uwp todo assess <target> [todo-id]
 winapp-migrate uwp todo status <target>
+winapp-migrate uwp todo record <target> <todo-id> --outcome <implemented|failed> --summary <text>
+winapp-migrate uwp todo discover <target> <todo-id> --category <category> --priority <priority> --summary <text> --reason <text> --phase <phase> --signature <signature> --evidence <path>
 winapp-migrate uwp dev build <target>
 winapp-migrate uwp dev run <target> [--debug-output]
 winapp-migrate uwp dev ui <target> -- <winapp-ui-arguments>
-winapp-migrate uwp todo bind-surface <target> <todo-id> --surface <surface-id> --check <surface-check-id> --check-id <id> --summary <proof>
-winapp-migrate uwp todo record <target> <todo-id> --outcome <implemented|failed> --summary <text>
-winapp-migrate uwp todo discover <target> <todo-id> --category <category> --priority <priority> --summary <text> --reason <text> --phase <phase> --signature <signature> --evidence <path>
-winapp-migrate uwp source inventory <target>
-winapp-migrate uwp source run <target>
-winapp-migrate uwp source diagnose <target>
-winapp-migrate uwp source capture <target> -- <winapp-ui-arguments>
-winapp-migrate uwp source compare <target> --source-tree <path> --target-tree <path> [--html]
-winapp-migrate uwp closure assess <target>
-winapp-migrate uwp closure seal-contract <target> [--extend]
-winapp-migrate uwp closure bind-source <target> --surface <surface-id> --probe <source-probe.json> [--probe <source-probe.json>...]
-winapp-migrate uwp closure navigate <target> --surface <surface-id> --window <hwnd>
-winapp-migrate uwp closure rebind-selector <target> --surface <surface-id> --action <action-id> --reason <text> -- <replacement-ui-command>
-winapp-migrate uwp closure attest <target>
-winapp-migrate uwp closure diagnose <target>
-winapp-migrate uwp closure capture <target> -- <winapp-ui-arguments>
-winapp-migrate uwp closure capture <target> --surface <surface-id> -- <winapp-ui-arguments>
-winapp-migrate uwp closure record-surface <target> --surface <surface-id> --probe <probe.json> [--probe <probe.json>...]
-winapp-migrate uwp closure stop <target> --reason <budget-exhausted|no-progress|external-blocker>
-winapp-migrate uwp closure finalize <target> --strict
 ```
 
-`uwp create` also accepts `--package-identity <guid>` to override template-generated package identity values and `--portable-report` to record `target.root` as `.`. Together these options let callers stabilize the package identity and relocate the target directory without rewriting product artifacts after the migration completes.
+Use each command's `--help` for evidence, build-selection and project-item options. `create` accepts `--package-identity <guid>` and `--portable-report` to stabilize template identity and relocate target-root addressing; portable reports still depend on the recorded source checkout.
 
-## Source baseline
+## Mechanical safety and inventory
 
-`source run` resolves and builds the exact source project from
-`migration-report.json`, records the Visual Studio MSBuild command, selected
-SDK, build output, and resolved loose AppX layout, then delegates that layout
-to WinApp CLI. It captures the desktop window inventory before and after
-launch and authorizes only newly observed source-linked HWNDs for `source capture`.
-The source process identity includes both PID and process start time. An
-authorized window must belong directly to that process or contain its native
-descendant window; an unrelated new desktop window is not sufficient. Capture
-rechecks the live source identity and root-window ownership. Source
-commands remain available without a target acceptance plan and after terminal
-acceptance; they persist launch, diagnostic, UI, stdout, and stderr
-provenance below the report-declared source evidence root. The run capability
-is bound to a deterministic fingerprint of the source tree, so any source
-code, XAML, project, or resource change rejects later capture.
-`source diagnose` provides the bounded foreground `--debug-output` fallback.
-Other source UI actions require `-w` or `--window` with an HWND authorized by
-the current source run.
+Mechanical input is one explicit entry directory: at most one top-level C# project and one top-level Windows foundation manifest are accepted, and project XML is checked before scaffold writes. A manifest-backed partial inventory or a manifest-less project explicitly declaring UAP is supported, but neither establishes a runnable source baseline. Unrelated projects, ambiguous entries and arbitrary `<Project/>` inputs are rejected. Nested project files are preserved as references rather than silently incorporated into entry compilation.
 
-Supplemental source probes are diagnostic evidence, not replacements for a
-bound surface's immutable source/navigation contract. Existing baseline
-receipts and target proof are not rewritten. If baseline inputs cannot be
-reproduced, establish comparable inputs in a fresh workspace rather than
-overwriting the frozen baseline. Explicit `source compare` evaluates caller-selected,
-target-contained tree files and saves hashes, rules, and diagnostics. It does not
-itself prove capture provenance or change target acceptance. Date-like text
-alone proves neither dynamic inputs nor an application defect, and is never
-ignored. Independent actionable surfaces and confirmed application differences
-remain actionable.
+The official `winui` template owns target SDK, minimum OS, package identity and desktop bootstrap. `UWMIG020` records declared target profile facts and requires evaluated version/deployment decisions before feature prescriptions. Packaged/unpackaged activation and versioned background, OAuth or capture support must be checked against the selected release; historical unsupported lists are not universal policy. HWND-initialized `Windows.UI.Popups.MessageDialog` remains supported. Modernization is optional, not permission to change source behavior.
 
-## TODO implementation and verification
+C# namespace edits use syntax nodes and project declaration/shadow guards. Emitted platform references are rooted where necessary; application namespaces and matching XAML identities remain unchanged. Literals, comments, XAML text and ordinary business resource keys are preserved. XAML edits affect actual namespace declarations, and `.resw` edits affect recognized WinRT attached-property keys. These conservative syntax rules are not a semantic compiler or proof of one-to-one SDK mappings. Reflection/serialized type text receives provisional `UWMIG019` review.
 
-`todo status/record` load report/TODO bookkeeping only and do not fingerprint or assess the application. Status reports implementation counts and history, not verification counts or a surface frontier; record reports `not-assessed` verification. Pending implementation takes priority over acceptance binding or handoffs. Explicit `todo assess` evaluates current project/build and exact mapped `target-reachable` checks. Existing `uia-structure-match` checks remain unverified diagnostic/human obligations; target proof does not manufacture parity. Project-only TODOs need no surface binding. Business obligations remain explicit human-validation items rather than invented homepage bindings or hidden UI gates. Shared signed target proof serves exactly mapped TODOs without a duplicate verification receipt. Resolved TODOs may leave the report without invalidating retained implementation history.
+Dispatcher rewriting is limited to a proven Page's unqualified/inherited access with no conflicting source or partial members. Other receivers and callback dispatch remain TODOs. `RunAsync` is not blindly replaced with `TryEnqueue`: owner, ordering, completion, errors, rejection and cancellation require source-specific evidence. Unknown encodings retain source bytes and explicit inspection failures. Window/view, display, picker and selector guidance distinguishes detection from API identity, effective scope, reachability and SDK behavior.
 
-Startup/resource TODOs initially contain `surface-binding` requests addressed to the TODO, not invented surface IDs. `todo bind-surface` resolves a request against an actual required inventory surface while preserving all requested checks and existing project/concrete surface obligations. Until resolved, the request remains pending rather than verified or an out-of-scope business handoff.
+Physical preservation is separate from active SDK ownership. Supported classic Compile/Page declarations establish source activity; inactive, nested, conditional or otherwise unproven inputs and build controls remain under `.uwp-source` rather than becoming active SDK glob inputs. Source exclusion/default-item switches and custom build controls prevent optimistic default ownership inference. Conflicting MainWindow definitions and rebinding callers/code-behind pairs remain references until explicitly ported. `UWMIG018` records semantic source-build obligations; use the TODO workflow rather than project-item decisions for these construction choices.
 
-## Canonical build and replay
+Content/PRIResource accounting retains attribute/element metadata and refuses unknown operation/conditional semantics or duplicate declarations. A `.resw` extension alone does not establish default PRI ownership. Stable identity includes ancestor and ordered Choose context, so source declaration changes reopen decisions. `sourceDeclaration` and `sourceContext` record current original-source facts without executing source imports.
 
-`closure attest` invokes `winapp run` first with `--no-launch --json`, then with `--no-build --detach --json` after a successful analyzer-enabled build. It persists versioned attestations and diagnostics. Build/replay retries require no diagnosis, intent file, or tool-owned retry budget; do not retry them to satisfy UIA comparison. Use `--force-replay` when a fresh launch is genuinely needed before completion. Committed proof schema `4.0` retains authenticated target observations across replays of the same canonical build; legacy `2.0`/`3.0` requires recollection. Canonical build inputs are forwarded identically to build/replay; changed inputs invalidate prior proof. A build or launch alone does not establish inventory or required target reachability.
+Target-graph verification follows evaluated ProjectReference edges recursively and checks discovered nested default-item roots. Missing/external references and accidental compilation/generation overlap remain failures. Legitimate shared None/content and intentional linked/explicit sources are not inherently errors. Default-item checks are bounded to recognized SDK definition origins; unusual providers require explicit build/profile review.
 
-`dev build/run/ui` reuse execution, parsing, diagnostics, and live ownership without acceptance state. Their logs are diagnostic only; signed development launch records establish PID/start-time ownership, not canonical evidence. Explicit debugging remains available after stopped/completed acceptance. `closure diagnose` forwards to the same development debug-output path. Feed confirmed repair evidence into existing TODOs; discover only genuinely new obligations. Malformed output or unavailable identity is a collection problem, not an application defect. Formal capture still requires a current canonical replay. Snapshots report `verificationScope: "ui-surface-reachability"`; `--full` adds durable history.
+Guidance locations address target-relative evidence, usually `.uwp-source/<original-path>.reference`. Preserved files are historical snapshots; current declaration/context facts come from `source.root`. Do not overwrite the original source or confuse those identities. Binary references and excluded DLL assets remain dependency evidence. Public `.cer` certificates are not private signing keys; their runtime/trust use needs review, while private key material remains excluded.
 
-## Surface contracts and navigation
+Inventory counts describe disposition of eligible inventoried paths, not byte equality, active compilation, opaque-directory completeness or behavior. `coverageStatus` and `uninspectedSourcePaths` expose untraversed reparse paths with `UWMIG022`. Target inspection failures prevent a clean mechanical result.
 
-After a repair round and before canonical target acceptance, seal the source inventory. Development/source diagnostics do not lock later inventory establishment. Required-contract schema `3.0` freezes required/excluded accounting, definitions, dependencies, criticality, and destination-specific `targetIdentity`; plan schema remains `3.0`. Declare an actual route before target capture. Optional `bind-source` independently freezes a gateway-authenticated source route and complete baseline; its anchor cannot be deleted to bypass source diagnostic validation. Target proof retains target routes without source snapshots or comparison-rule dependencies. Legacy contract schema `2.0` retains frozen-navigation rules. Selector rebinding remains locator-only and requires fresh target evidence. See [the surface guide](../plugins/winapp-migrate/skills/uwp-to-winapp/references/ui-surface-parity.md).
+## Verification and project-item decisions
 
-`closure navigate` authenticates the parent surface's current proof and visible identity landmarks, executes the declared route, and stops at the first failed action. Recording reachability requires exactly one observed visible match for each destination landmark; action success, a shared window, or an arbitrary tree change is not enough. A route without `startSurfaceId` must precede navigation in the canonical process. Incidental focus, unrelated data, and tree wrappers do not affect identity checks; explicitly declared enabled/selected/focus state still must match. UWP/WinUI parity remains diagnostic, not a prerequisite. Missing/invalid required target evidence remains incomplete; a model's final response never substitutes for the product checkpoint or authorizes extra model calls.
+`verify` rechecks the current target's known incompatible UWP APIs/namespaces, activation declarations, project items, inventory and target-project graph. It updates mechanically owned report facts, not application source. `--target-project` selects a contained supported target after a project rename.
 
-UIA-only limitations do not cause a tool-blocked or input-review continuation once required target reachability is proved. Machine completion is bounded to current project/launch, full source inventory/mapping, and authenticated required target reachability; diagnostics and human obligations remain unverified. Telemetry reports only elapsed time and the signed operation total, not a parallel acceptance ledger. Lock contention returns retryable `enforcement-busy` JSON.
+Known incompatible contracts include `Window.Current`, UWP window/dispatcher APIs, view-bound calls, unsupported XAML controls and UWP project settings. Findings retain rule IDs, paths, lines and required resolutions in `mechanicalVerification.incompatibleUwpResiduals` and `UWMIG017`. Recording implementation cannot clear these checks. Comments, examples in strings, build/evidence directories and preserved `.uwp-source` files are excluded from target API checks.
 
-For temporary `closure attest` diagnostics, set `WINAPP_MIGRATE_TRACE=1`. The command prints its JSONL log path to stderr and writes flushed events under `.migration-evidence/enforcement/diagnostics`. Events distinguish lock acquisition, workspace loading/fingerprinting, build/replay, child exit, stdout/stderr draining, snapshot writes, CLI serialization/return, and process exit. Child waits emit five-second heartbeats with exit/stream state. Logs contain timing and process metadata, not captured output, and are diagnostic only; they do not change acceptance, timeouts, JSON stdout, or evidence freshness. Unset the variable to disable them.
+`create` records remaining migration work without requiring a fully repaired target. Passing `verify` does not prove that the app compiles, launches, preserves resource precedence or handles activation, side effects and runtime behavior correctly.
 
-To close a surface, use `capture --surface <id>` for its sealed navigation sequence and final `inspect --json` observing the declared visible identity landmarks, then pass the canonical target-relative receipt paths to `record-surface`. A complete tree is only required for diagnostic parity. Surface-bound inspect and
-navigation commands require exactly one explicit
-`-w/--window`. Windows checks that HWND's owner against the canonical replay
-process identity (**PID plus process start time**) before and after the command.
-The only delegated exception is Windows `PickerHost`: its executable must be
-under `SystemApps` and its live owner chain must reach an authorized source or
-canonical replay window. Selection or cancellation may close the picker after
-the command; the signed receipt preserves that ephemeral binding. Source,
-unrelated-process, untrusted lookalike, and reused-PID HWNDs are rejected.
-Replay identity comes from the OS through the resolver, never a caller-provided
-timestamp; legacy PID-only replay/probe receipts must be re-attested/recaptured.
-Use **unbound** `capture -- list-windows --json` for discovery. The product
-checks receipt seals, workflow membership, raw-output hashes, surface/source
-contract identity, the recorded HWND/process/command binding, success, and
-current fingerprint/replay freshness. It derives
-`passed`/`verified` and writes a sealed surface attestation; editing those status
-strings or receipt markers alone cannot establish closure.
-Closure trust uses the persistent named Windows user CNG key
-`WinAppMigration.StateClosure.v1`. Verification loads its public key
-independently, requires the artifact key to match, and authenticates operation
-IDs/digests, build/replay attestations and raw outputs, probe receipts, and
-surface attestations before full re-derivation. An attacker-supplied key cannot
-establish that local provenance. These seals provide **same-user tamper-evidence**,
-not an OS security boundary against arbitrary malicious code running as that
-user (which can use the user's signing key).
+`decide-project-item` handles the report's decision-required Content/PRIResource entries using authoritative evaluated path, metadata and ownership facts. The six strategies are `sdk-default-item`, `explicit-target-item`, `copied-linked-content`, `target-owned-replacement`, `target-not-required`, and `intentionally-not-migrated`. Use exact item IDs or unambiguous prefixes and the required rationale/evidence; this is not a way to rewrite arbitrary report status fields.
 
-Portable checks against an embedded key establish signature integrity only, not locally trusted provenance or closure success. A required contract must have been established for the current workspace before canonical acceptance; copying a signed bundle does not create that association. Another user/machine does not inherit the local trust anchor. Capture and recording require live app-window identity; navigation always verifies the current start. Ephemeral PickerHost select/cancel uses signed pre/post owner-chain receipts. Recording archives authenticated canonical artifacts and commits the proof digest independently. Later assessment revalidates archived history, receipts, target hashes, contracts, selectors, canonical build/input identity, and target-rule identity without requiring old windows to remain alive. A current canonical process remains required for new capture and strict closure. Legacy proofs require recollection. Unsupported or unsigned histories fail closed; they cannot be reconstructed, reset, or used to sign an accepted successor.
+## TODO implementation bookkeeping
 
-`closure finalize` projects report observations from the current authenticated assessment, not historical status strings in the evidence plan. Verified, stale, unsupported, and missing surfaces can coexist in an honest partial report; invalid target evidence is not projected as a successful observation. `--strict` still fails until all closure gates pass. Synchronization does not modify or re-sign historical proof.
+`todo status/record` read the current report and implementation history only. They do not load a surface plan, fingerprint the app or assess runtime evidence. Pending required implementation takes priority; when no required implementation remains, the next phase is `implementation-review`, not an acceptance gate.
 
-Window and output options accept WinApp's separated, `=`, and `:` forms
-with either alias (for example `-w 42`, `--window=42`, `-w:42`,
-`-o path`, `--output=path`, `-o:path`). Screenshots may be captured for diagnostics but do not participate in UI
-Surface Parity closure.
-The pinned WinApp CLI defaults to `screenshot.png` in its process working
-directory. A surface-bound screenshot without `-o/--output` runs inside its
-sealed per-probe working directory, so the real default works without
-overwriting target assets or changing the target fingerprint. Explicit output
-paths remain target-relative (or contained absolute paths); unbound captures
-retain WinApp's default in the target directory.
+`record` accepts `implemented` or `failed`, retains concise summaries, failure signatures, retry notes and evidence paths, and reports `verificationStatus: not-assessed` with `verificationScope: implementation-bookkeeping`. Existing history survives target changes and TODOs leaving the current report. Legacy approach metadata remains readable and inert; it neither grants retry permission nor establishes success.
 
-Optional UIA diagnostics compare complete semantic trees per window: type,
-AutomationId, semantic name/value, hierarchy, visibility, and stable state
-properties. It ignores coordinates, dimensions, selectors, and runtime
-identity. Screenshots remain diagnostic only. Property assertions, pixel
-comparisons, behavior transitions, restoration, timing, lifecycle, pointer
-input, accessibility quality, and business logic do not participate in this
-closure contract.
-`finalize` synchronizes mapped TODOs and report summaries against the original
-signed evidence. There is no separate live semantic-finding completion system.
-Legacy semantic-finding ledgers and snapshots containing legacy finding obligations are unsupported. Enforcement workspace loading rejects them without rewriting the report or original input. Preserve those inputs separately and represent unfinished obligations through current report TODOs; there is no automatic import or `.imported` archive generation.
-Authenticated mismatch and inconclusive results can also be synchronized without declaring closure complete. Stale or modified evidence is reported as unverified, never promoted to success; `--strict` returns a nonzero exit code until full closure passes.
-Surface attestations contain product-derived target evidence hash manifests.
-Every assessment re-derives those manifests from the selected original
-evidence. Derived source/target copies are not completion conditions; changing
-the original target evidence still invalidates its proof. Target-rule identity
-versions target validation semantics; source observations and comparison-rule
-versions belong to independent diagnostics, not target proof freshness.
-Caller-authored hashes do not authorize replacement evidence.
-Report synchronization also compares every target surface's ID, status,
-and reason with the derived plan. Matching aggregate statuses or IDs alone
-cannot hide failed/blocked or contradictory per-state observations.
-`evidence-valid`, `surface-reachable`, and `surface-parity-verified` remain distinct product-derived levels. Current authenticated reachability closes a required target even when diagnostic parity is failed/unverified. Existing TODO UIA assertions retain diagnostic handoffs without driving machine repair retries. Unattempted or invalidated target evidence remains pending; unreachable targets remain incomplete. Missing source trees, mismatched trees, and unsupported comparison preserve honest diagnostics without becoming extra gates. See [UI Surface Reachability](../plugins/winapp-migrate/skills/uwp-to-winapp/references/ui-surface-parity.md).
+`discover` adds a genuinely new migration obligation with category, origin, phase, signature, evidence and touch/conflict scope. Record ordinary compiler/runtime failures against the existing TODO rather than manufacturing a new obligation for each diagnostic. Declared strategies are non-exhaustive; the source contract determines the implementation.
 
-The explicit comparator aligns supported UWP/WinUI hosts without flattening application controls or merging windows. Diagnostics identify observed differences, possible input-comparability issues, and unsupported evidence with raw locations and bounded values; they do not themselves authenticate capture provenance or enter the closure frontier. Date-like text is never silently ignored.
-Recognized legacy/modern `NavigationView` provider shapes route structural differences to tool-side review instead of assuming missing application controls. This diagnostic does not normalize control trees or establish parity.
-The gateway resolves WinApp CLI from `--winapp`,
-`WINAPP_MIGRATE_WINAPP_PATH`, or PATH, in that order, so raw `winapp.exe` need
-not be exposed to the migration agent.
+Report schema remains `1.7`, and TODO history remains schema `3.0` at `.migration-evidence/enforcement/todo-progress.json`. Existing report completion-check vocabulary and validation fields remain readable for report compatibility and repair guidance; they do not activate an acceptance engine. Old acceptance artifacts are neither consumed nor rewritten.
 
-The Agent Plugins package ships a Copilot `preToolUse` guard. Once a session
-enters a schema 1.7 migration workspace, direct `winapp run`, `winapp build`,
-and `winapp ui` shell calls are denied even if the agent later changes its
-working directory. Informational `--help` calls remain available. Source and
-target operations must use their respective product gateways; hosts and
-benchmarks remain responsible only for observing whether this product
-boundary was loaded and obeyed.
+## Target development
 
-Only the documented current commands and artifact protocols are supported. Historical command aliases, policy configuration, and closure waiting APIs are not available.
+`dev build` invokes released WinApp CLI with `run <project> --no-launch --json`. `dev run` uses `run <project> --detach --json`; `--debug-output` instead requests foreground runtime diagnostics. Build-selection options are forwarded as configuration, architecture, runtime, framework and explicit Name=Value properties.
 
-## Durable migration closure
+Build/run/UI stdout and stderr are saved under `.migration-evidence/development`. Build/run result parsing preserves real exit codes, structured-output errors and infrastructure failures. These diagnostic observations are not an application-equivalence verdict.
 
-`closure assess` derives the acceptance frontier from current mechanical checks, analyzer build, canonical launch, required surfaces, scoped TODO checks, and report synchronization. It does not schedule ordinary repair. Historical stages remain acceptance telemetry. Target changes require fresh canonical evidence without erasing implementation history. Slice dependencies remain guidance, not extra acceptance conditions. Source operations validate their own paths, provenance and signed history under one lock, independently of target plan/terminal state; an incomplete target project does not prevent observing the source.
+A successful detached launch records both the OS PID and process start time. The record is signed with the existing Windows user key `WinAppMigration.StateClosure.v1` so existing development records remain usable. This is same-user tamper evidence, not an OS security boundary against arbitrary code running as that user.
 
-`uwp verify` also checks current target C#, XAML, and project files for known incompatible UWP contracts, including `Window.Current`, UWP window/dispatcher APIs, view-bound calls, unsupported XAML controls, and UWP project settings. Findings include rule IDs, paths, lines, and required resolutions in `mechanicalVerification.incompatibleUwpResiduals` and repair TODO `UWMIG017`. Verification fails until the findings are repaired; marking a TODO complete cannot clear them. `closure` independently repeats this check against current files, so an older passing report cannot authorize acceptance. This belongs to mechanical/build compatibility within the existing first acceptance criterion, not a fifth criterion.
+`dev ui` authenticates the launch record and requires a live matching process. Use unbound `list-windows` for discovery. Other operations require one explicit `-w/--window` owned by the launched process. A trusted Windows `PickerHost` under `SystemApps` is allowed only when its live owner chain reaches that process. Ownership is checked before and after the operation; closing a window/process can succeed, but later commands need a new live launch.
 
-`uwp create` records these remaining semantic migration tasks without refusing to create the initial workspace. Initial mechanical creation is not final compatibility acceptance. Comments, string examples, build/evidence directories, and `.uwp-source` are excluded from the new API checks; valid desktop WinRT APIs are not banned wholesale. In particular, HWND-initialized `Windows.UI.Popups.MessageDialog` remains supported. These checks cover known incompatible contracts, not all possible runtime behavior; the analyzer-enabled build and required surface evidence remain necessary.
+Window/output options accept separated, `=` and `:` forms, including `-w 42`, `--window=0x2a`, and `-o:path`. Alternative app/PID selectors, ambiguous window options and output paths outside the target are rejected. Screenshots require an explicit contained output; none are captured automatically.
 
-Inspect, recording, assessment, and finalization never automatically capture screenshots or render comparison HTML. Request screenshots with `dev ui` or `source capture`; development screenshots require a contained explicit output. Use `source compare --html` to render its caller-selected diagnostic JSON as a report. Screenshot/UIA diagnostic results never substitute for canonical target proof or establish pixel/behavioral equivalence.
+The Skill hook denies raw WinApp build/run/UI and opaque/dynamic launchers in an active migration session, even after changing the shell working directory. Informational `--help` remains available. Use the development gateway for target operations; the hook itself does not establish correctness.
 
-Progress schema `3.0` is atomically persisted as `.migration-evidence/enforcement/progress.json`. Older/malformed or missing established canonical histories fail closed without reconstruction. Reports remain schema `1.7`; TODO progress and surface plans use independent schemas `3.0`; committed target proofs use `4.0`, requiring explicit recollection of legacy `2.0`/`3.0` proof. Build/replay attestations and the execution guard retain their independent schemas `1.0`.
+## Review and handoff
 
-Progress persists signed operation history, observation times, and disposition, not a second stage/event ledger or completed-slice cache. Stages and next-work guidance are derived from current evidence and authenticated history; obsolete auxiliary fields are ignored. Snapshot `telemetry` contains only `elapsedMinutes` and `operationCount`; these never authorize, cancel, defer, or terminate otherwise valid work. Elapsed time is the overall workflow wall time; operation totals are derived from the signed operation history. There is no product wall-clock deadline, progress extension, or fixed per-stage operation ceiling. Host wall time, idle timeout, turns, and tokens belong to the calling host or benchmark.
+Report actual mechanical checks, build/run observations, repaired and remaining TODOs, and behavior that has not been validated. Semantic review of startup/resources, business behavior, lifecycle, timing, visuals and accessibility remains necessary. Neither implementation bookkeeping nor UI observations prove those obligations automatically.
 
-Canonical acceptance preserves signed operation history, anti-rollback anchors, fingerprints, raw-output hashes, and collection-time ownership. Development diagnostics retain distinct raw output without canonical lifecycle writes. These constraints impose no repair stage, retry budget, mandatory diagnosis, or intent-file ceremony. Optional comparisons do not gate build/replay retries. An unchanged valid target sequence can reuse its original signed proof.
-
-TODO recording keeps concise implementation, failure, and evidence history without approach selection or a rejected-strategy retry state machine. Legacy approach metadata remains readable and inert; it neither authorizes retries nor establishes acceptance. Implementation history survives target changes and does not replace current project or surface verification.
-
-Build and replay outputs are classified as canonical attestations. Diagnostic
-and UI outputs are classified as development probes. Both carry target
-fingerprint and producer provenance, but only fresh canonical attestations can
-satisfy build, replay, parity, or finalization gates. Raw WinApp CLI output cannot substitute for a source or target gateway
-artifact. Source baseline capture uses `uwp source`; target closure uses
-`uwp closure`.
-
-Surface-plan schema `3.0` accounts for every source definition as a required
-or explicitly excluded surface. Required surfaces may retain `slice` and
-`dependencies` for implementation ordering, but their criticality is always
-required. Callers may explicitly capture any declared surface. Unavailable
-source trees remain explicit human-validation work and cannot satisfy closure.
-
-Snapshots (`state.json`, snapshot schema `1.0`) add `disposition`, also persisted
-in progress, with stable `kind`, `reasonCode`, `terminal`, `retryable`,
-`allowedOperations`, and `finalization` fields:
-
-| Kind | Terminal | Retryable | Finalization |
-| --- | --- | --- | --- |
-| continue | no | yes | not-ready |
-| tool-blocked (unchanged comparisons need tool support) | no | no | not-ready |
-| input-review-required (comparable capture inputs need review) | no | no | not-ready |
-| complete (all closure gates passed) | yes | no | complete |
-| stopped (host budget, no-progress, or external-blocker decision) | yes | no | incomplete |
-| infrastructure-failure (invalid artifacts or process invocation failure) | yes | yes | failed |
-
-`allowedOperations` lists candidate operation kinds, not stage permissions; each gateway still checks its actual artifact, build/replay, and provenance prerequisites. Frontiers are guidance. Terminal dispositions list no operations. A `complete` disposition is retained only while the current build/replay freshness chain, surface attestations, mapped fixed checks, and report closure remain valid; stale evidence reopens it. Other terminal dispositions remain immutable and operations reject them before external tools run. `assess` is observational. Infrastructure `retryable` classifies failure, not permission to reset a terminal run; no reset or snapshot-management facility is provided.
-
-The calling host decides when to stop and records that decision with `closure stop --reason budget-exhausted`, `no-progress`, or `external-blocker`. This command does not calculate thresholds or schedule more agent turns. It preserves the failed or unverified gates at stopping time and returns a nonzero exit code for incomplete migration even when the stop was recorded successfully. Later assessment retains those outstanding results; editing the target does not revive the stopped run. An already terminal result is not replaced or downgraded.
-
-Only fixed machine-verifiable checks determine UI acceptance. Unmapped or out-of-scope business findings and TODOs remain explicit diagnostics/human handoffs rather than hidden blockers or automatically verified work. There is no `--max-attempts` option, development-readiness command, or required terminal TODO milestone.
-
-The UWP report remains explicitly versioned as schema 1.7. A future WPF
-pipeline will start with its own pipeline schema; it will not reinterpret the
-UWP schema as a universal migration contract.
+Budgets, no-progress stopping and any independent application evaluation belong to the calling host. The migration product has no acceptance finalization, terminal disposition, canonical proof, source/UIA comparator or automatic screenshot/report-rendering step.

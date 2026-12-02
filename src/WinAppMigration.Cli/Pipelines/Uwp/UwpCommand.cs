@@ -13,15 +13,13 @@ internal sealed class UwpCommand : Command
         MechanicalMigration.Engine engine,
         IMsBuildProjectItemEvaluator msBuildProjectItemEvaluator,
         IEnforcementProcessRunner enforcementProcessRunner)
-        : base("uwp", "EXPERIMENT M: mechanical migration, TODO bookkeeping and development; no machine acceptance or source/UIA diagnostics.")
+        : base("uwp", "Migrate a C# UWP application to WinUI 3 with mechanical conversion, TODO repair and development tools.")
     {
         Subcommands.Add(new MigrateCommand(engine));
         Subcommands.Add(new MigrateVerifyCommand(msBuildProjectItemEvaluator));
         Subcommands.Add(
             new MigrateProjectItemDecisionCommand(msBuildProjectItemEvaluator));
         Subcommands.Add(new UwpDevCommand(enforcementProcessRunner));
-        Subcommands.Add(new UwpTodoCommand(
-            enforcementProcessRunner as IWindowOwnerResolver ??
-            WindowsWindowOwnerResolver.Instance));
+        Subcommands.Add(new UwpTodoCommand());
     }
 }

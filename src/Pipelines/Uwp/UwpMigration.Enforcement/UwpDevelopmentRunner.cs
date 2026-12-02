@@ -36,15 +36,15 @@ public sealed class UwpDevelopmentRunner(
         processRunner as IWindowOwnerResolver ?? WindowsWindowOwnerResolver.Instance;
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
 
-    public Task<DevelopmentResult> BuildAsync(DirectoryInfo target, UwpEnforcementOptions options,
+    public Task<DevelopmentResult> BuildAsync(DirectoryInfo target, DevelopmentOptions options,
         CancellationToken cancellationToken = default) =>
         ExecuteAsync(target, options, "build", false, cancellationToken);
 
-    public Task<DevelopmentResult> RunAsync(DirectoryInfo target, UwpEnforcementOptions options,
+    public Task<DevelopmentResult> RunAsync(DirectoryInfo target, DevelopmentOptions options,
         bool debugOutput = false, CancellationToken cancellationToken = default) =>
         ExecuteAsync(target, options, "run", debugOutput, cancellationToken);
 
-    private async Task<DevelopmentResult> ExecuteAsync(DirectoryInfo target, UwpEnforcementOptions options,
+    private async Task<DevelopmentResult> ExecuteAsync(DirectoryInfo target, DevelopmentOptions options,
         string operation, bool debugOutput, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -52,11 +52,9 @@ public sealed class UwpDevelopmentRunner(
         await using var operationLock = await EnforcementStore.AcquireLockAsync(files.Target, token);
         var project = UwpWorkspaceStore.ResolveTargetProject(files);
         var arguments = debugOutput
-            ? UwpEnforcementRunner.BuildDiagnosticArguments(project, options)
-            : UwpEnforcementRunner.BuildRunArguments(project, options,
+            ? BuildDiagnosticArguments(project, options)
+            : BuildRunArguments(project, options,
                 operation == "build" ? "--no-launch" : "--detach");
-        if (debugOutput)
-            arguments.Remove("--no-build");
         var raw = await processRunner.RunAsync(options.WinAppExecutable, files.Target, arguments, token);
         var parsed = WinAppRunResultParser.Parse(raw.Output);
         ProcessIdentity identity = default;
@@ -79,7 +77,7 @@ public sealed class UwpDevelopmentRunner(
         result.Error = error;
         if (operation == "run" && !debugOutput)
         {
-            (result.Seal, result.SealPublicKey) = StateClosureSeal.SignDocument("development-launch", LaunchPayload(result));
+            (result.Seal, result.SealPublicKey) = DevelopmentLaunchSeal.SignDocument("development-launch", LaunchPayload(result));
             await EnforcementStore.WriteAtomicAsync(files.Target, LaunchPath, result, token);
         }
         return result;
@@ -98,7 +96,7 @@ public sealed class UwpDevelopmentRunner(
             launch.TargetRoot != files.Target.FullName || launch.Project != UwpWorkspaceStore.ResolveTargetProject(files) ||
             launch.ProcessId is not > 0 || launch.ProcessStartedAt is null)
             throw new InvalidDataException(error ?? "Run uwp dev run before development UI automation.");
-        if (!StateClosureSeal.VerifyDocument("development-launch",
+        if (!DevelopmentLaunchSeal.VerifyDocument("development-launch",
                 LaunchPayload(launch), launch.Seal, launch.SealPublicKey))
             throw new InvalidDataException("The development launch record is not authentic.");
         var identity = new ProcessIdentity(launch.ProcessId.Value, launch.ProcessStartedAt.Value);
@@ -137,9 +135,47 @@ public sealed class UwpDevelopmentRunner(
     private static string LaunchPayload(DevelopmentResult launch) =>
         JsonSerializer.Serialize(new
         {
-            launch.ArtifactClass, launch.Operation, launch.TargetRoot, launch.Project, launch.Success,
-            launch.ProcessId, launch.ProcessStartedAt, launch.CompletedAt
+            launch.ArtifactClass,
+            launch.Operation,
+            launch.TargetRoot,
+            launch.Project,
+            launch.Success,
+            launch.ProcessId,
+            launch.ProcessStartedAt,
+            launch.CompletedAt
         }, EnforcementStore.JsonOptions);
+
+    private static List<string> BuildRunArguments(string project, DevelopmentOptions options, string mode)
+    {
+        var arguments = new List<string> { "run", project, mode, "--json" };
+        AddBuildSelectionArguments(arguments, options);
+        return arguments;
+    }
+
+    private static List<string> BuildDiagnosticArguments(string project, DevelopmentOptions options)
+    {
+        var arguments = new List<string> { "run", project, "--debug-output" };
+        AddBuildSelectionArguments(arguments, options);
+        return arguments;
+    }
+
+    private static void AddBuildSelectionArguments(List<string> arguments, DevelopmentOptions options)
+    {
+        if (!string.IsNullOrWhiteSpace(options.Configuration))
+            arguments.AddRange(["--configuration", options.Configuration]);
+        if (!string.IsNullOrWhiteSpace(options.Architecture))
+            arguments.AddRange(["--arch", options.Architecture]);
+        if (!string.IsNullOrWhiteSpace(options.Runtime))
+            arguments.AddRange(["--runtime", options.Runtime]);
+        if (!string.IsNullOrWhiteSpace(options.Framework))
+            arguments.AddRange(["--framework", options.Framework]);
+        foreach (var property in options.Properties)
+        {
+            if (string.IsNullOrWhiteSpace(property) || !property.Contains('='))
+                throw new ArgumentException("Each WinApp CLI property must use Name=Value syntax.", nameof(options));
+            arguments.AddRange(["--property", property]);
+        }
+    }
 
     private async Task<DevelopmentResult> SaveOutputAsync(UwpWorkspaceFiles files, string operation,
         EnforcementProcessResult raw, CancellationToken token, int? processId = null, DateTimeOffset? processStart = null)
@@ -151,12 +187,18 @@ public sealed class UwpDevelopmentRunner(
         await EnforcementStore.WriteTextAtomicAsync(files.Target, error, raw.Error, token);
         return new()
         {
-            Operation = operation, TargetRoot = files.Target.FullName,
-            Project = UwpWorkspaceStore.ResolveTargetProject(files), OutputPath = output, ErrorPath = error,
-            ExitCode = raw.ExitCode, Success = raw.ExitCode == 0 && !raw.InfrastructureFailure,
+            Operation = operation,
+            TargetRoot = files.Target.FullName,
+            Project = UwpWorkspaceStore.ResolveTargetProject(files),
+            OutputPath = output,
+            ErrorPath = error,
+            ExitCode = raw.ExitCode,
+            Success = raw.ExitCode == 0 && !raw.InfrastructureFailure,
             InfrastructureFailure = raw.InfrastructureFailure,
             Diagnostics = DiagnosticGrouper.Group($"{raw.Error}{Environment.NewLine}{raw.Output}"),
-            ProcessId = processId, ProcessStartedAt = processStart, CompletedAt = _time.GetUtcNow()
+            ProcessId = processId,
+            ProcessStartedAt = processStart,
+            CompletedAt = _time.GetUtcNow()
         };
     }
 }

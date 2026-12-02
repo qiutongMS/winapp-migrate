@@ -61,11 +61,14 @@ internal sealed class UwpDevCommand : Command
                         result.GetValue(arguments) ?? [], token);
                 else
                 {
-                    var options = new UwpEnforcementOptions
+                    var options = new DevelopmentOptions
                     {
-                        WinAppExecutable = winApp, Configuration = result.GetValue(configuration),
-                        Architecture = result.GetValue(architecture), Runtime = result.GetValue(runtime),
-                        Framework = result.GetValue(framework), Properties = result.GetValue(properties) ?? []
+                        WinAppExecutable = winApp,
+                        Configuration = result.GetValue(configuration),
+                        Architecture = result.GetValue(architecture),
+                        Runtime = result.GetValue(runtime),
+                        Framework = result.GetValue(framework),
+                        Properties = result.GetValue(properties) ?? []
                     };
                     receipt = operation == "build"
                         ? await runner.BuildAsync(result.GetValue(target)!, options, token)

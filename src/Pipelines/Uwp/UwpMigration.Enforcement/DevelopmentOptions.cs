@@ -3,7 +3,7 @@
 
 namespace UwpMigration.Enforcement;
 
-public sealed class UwpEnforcementOptions
+public sealed class DevelopmentOptions
 {
     public string WinAppExecutable { get; init; } = "winapp";
     public string? Configuration { get; init; }
@@ -11,5 +11,4 @@ public sealed class UwpEnforcementOptions
     public string? Runtime { get; init; }
     public string? Framework { get; init; }
     public IReadOnlyList<string> Properties { get; init; } = [];
-    public bool ForceReplay { get; init; }
 }

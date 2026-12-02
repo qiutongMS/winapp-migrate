@@ -22,24 +22,8 @@ public sealed class EnforcementLockTimeoutException : TimeoutException
 public static class EnforcementStore
 {
     public const string EvidenceDirectory = ".migration-evidence";
-    public const string EnforcementDirectory = ".migration-evidence/enforcement";
-    public const string StatePath = ".migration-evidence/enforcement/state.json";
-    public const string BuildAttestationPath =
-        ".migration-evidence/enforcement/build-attestation.json";
-    public const string ReplayAttestationPath =
-        ".migration-evidence/enforcement/replay-attestation.json";
-    public const string AttemptLedgerPath =
-        ".migration-evidence/enforcement/attempts.json";
-    public const string DiagnosticAttestationPath =
-        ".migration-evidence/enforcement/diagnostic-attestation.json";
-    public const string UiProbePath =
-        ".migration-evidence/enforcement/ui-probe.json";
-    public const string ProgressPath =
-        ".migration-evidence/enforcement/progress.json";
     public const string TodoProgressPath =
         ".migration-evidence/enforcement/todo-progress.json";
-    public const string FindingLedgerPath =
-        ".migration-evidence/semantic-findings.json";
 
     public static JsonSerializerOptions JsonOptions { get; } = new()
     {

@@ -30,10 +30,8 @@ public sealed class EnforcementProcessRunner : IEnforcementProcessRunner
         IReadOnlyList<string> arguments,
         CancellationToken cancellationToken = default)
     {
-        var trace = EnforcementTrace.Current;
         var result = await ProcessExecution.RunAsync(
-            executable, workingDirectory, arguments, cancellationToken,
-            trace is null ? null : trace.Record, EnforcementTrace.Measure);
+            executable, workingDirectory, arguments, cancellationToken);
         return new(result.ExitCode, result.Output, result.Error)
         {
             InfrastructureFailure = result.InfrastructureFailure

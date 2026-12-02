@@ -18,7 +18,7 @@ internal static class TodoStatusService
             required.FirstOrDefault();
         return new TodoStatusSummary
         {
-            Phase = pendingImplementation.Length > 0 ? "implementation" : "acceptance",
+            Phase = pendingImplementation.Length > 0 ? "implementation" : "implementation-review",
             Todos = new MigrationTodoProgressSummary
             {
                 Required = required.Length,
@@ -26,10 +26,9 @@ internal static class TodoStatusService
                 Implemented = required.Count(assessment => assessment.ImplementationStatus == "implemented")
             },
             TotalAttempts = progress.Todos.Sum(todo => todo.Attempt),
-            CurrentAction = current?.NextCommand ??
-                "Prepare the surface inventory and start explicit machine acceptance.",
+            CurrentAction = current?.NextCommand ?? TodoExecutionService.ImplementationReview,
             NextCheckpoint = pendingImplementation.Length > 0 ? "Complete a round of TODO implementation using normal development tools." :
-                "Prepare the source surface inventory and start explicit machine acceptance.",
+                TodoExecutionService.ImplementationReview,
             LatestFailureSignature = progress.Todos.SelectMany(todo => todo.Events)
                 .Where(item => !string.IsNullOrWhiteSpace(item.FailureSignature))
                 .MaxBy(item => item.RecordedAt)?.FailureSignature,
