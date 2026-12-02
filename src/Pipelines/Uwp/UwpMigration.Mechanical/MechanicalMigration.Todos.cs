@@ -1,0 +1,1247 @@
+// Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
+// Licensed under the MIT License.
+
+using UwpMigration.Contracts;
+
+namespace UwpMigration.Mechanical;
+
+public static partial class MechanicalMigration
+{
+    public sealed partial class Engine
+    {
+        private static MigrationTodo CreateAppResourcesTodo(
+            IReadOnlyList<string> preservedStartup,
+            bool hasSourceProject)
+        {
+            var locations = PreservedAppLocations(
+                preservedStartup,
+                path => path.EndsWith(
+                    "App.xaml",
+                    StringComparison.OrdinalIgnoreCase));
+            return new MigrationTodo
+            {
+                Id = "UWMIG001",
+                Category = "app-resources",
+                Priority = "required",
+                Summary =
+                    "Merge application resources from the preserved UWP App.xaml",
+                Reason =
+                    "The target-owned WinUI App.xaml cannot be overwritten by the UWP file, so source resources require an explicit merge.",
+                Locations = locations,
+                AffectedFeatures = ["application-resources"],
+                TouchSet = new MigrationTodoTouchSet
+                {
+                    Paths = ["App.xaml"],
+                    ConflictKeys = ["app-resources"]
+                },
+                Guidance = new MigrationRepairGuidance
+                {
+                    ReasonCode = "preserved-uwp-resource-contract-requires-merge",
+                    Facts = locations.Select(location =>
+                        new MigrationGuidanceFact
+                        {
+                            Id =
+                                $"preserved-resource-reference:{location.Path}",
+                            Summary =
+                                $"The source application resource file is preserved at {location.Path}; its keys and merged dictionaries must be mapped into target App.xaml.",
+                            Locations = [location]
+                        }).Append(new MigrationGuidanceFact
+                        {
+                            Id = "target-resource-ownership",
+                            Summary = hasSourceProject
+                            ? "The target template owns App.xaml; dependency preparation may proceed independently, while integrated resource lookup verification waits for dependency integration."
+                            : "The target template owns App.xaml."
+                        }).ToList(),
+                    Classification = new MigrationGuidanceClassification
+                    {
+                        Status = "confirmed",
+                        Summary =
+                            "The preserved App.xaml proves an application resource contract that must be merged without replacing the target bootstrap.",
+                        Candidates =
+                        [
+                            new()
+                            {
+                                Type = "resource-merge",
+                                Confidence = "high",
+                                Reason =
+                                    "App.xaml commonly owns application resource dictionaries and theme resources."
+                            }
+                        ],
+                        DiscriminatingTests =
+                        [
+                            "Compare source and target App resources by key, merged-dictionary URI, and override order.",
+                            "Resolve consumed application resources from the launched target."
+                        ]
+                    },
+                    CandidateStrategiesExhaustive = false,
+                    CandidateStrategies =
+                    [
+                        new()
+                        {
+                            Id = "merge-resource-contract",
+                            Summary =
+                                "Merge source application resources into the target-owned WinUI App resource graph.",
+                            Actions =
+                            [
+                                "Inventory source App.xaml resources and merged dictionaries.",
+                                "Port only resources used by the migrated target and preserve lookup keys and ordering."
+                            ],
+                            Preconditions =
+                            [
+                                "The source resource key, URI, and override ordering are known."
+                            ],
+                            Risks =
+                            [
+                                "Changing dictionary order can alter resource resolution or theme overrides."
+                            ]
+                        }
+                    ],
+                    ForbiddenShortcuts =
+                    [
+                        "Do not overwrite target App.xaml with the preserved UWP file.",
+                        "Do not drop source resource dictionaries because the target launches without them.",
+                        "Do not treat a successful build as proof that resource lookup and precedence are preserved."
+                    ],
+                    CompletionConditions =
+                    [
+                        "Every source application resource consumed by a reachable target state resolves with equivalent precedence.",
+                        "The actual inventoried startup surface resolves the required application resources."
+                    ],
+                    CompletionChecks =
+                    [
+                        new()
+                        {
+                            Id = "source-resource-contract-review",
+                            Summary = "Review resource lookup, theme and override precedence separately from visual structure.",
+                            VerificationKind = "todo-resolution-evidence", Target = "UWMIG001", Expected = "terminal-with-evidence"
+                        },
+                        new()
+                        {
+                            Id = "app-resource-replay-passed",
+                            Summary =
+                                "Bind the actual inventoried startup surface that exposes the required application resources.",
+                            VerificationKind = "surface-binding",
+                            Target = "UWMIG001",
+                            Expected = "passed",
+                            AssertionIds = ["target-reachable", "uia-structure-match"]
+                        }
+                    ]
+                }
+            };
+        }
+
+        private static MigrationTodo CreateStartupLifecycleTodo(
+            IReadOnlyList<string> preservedStartup,
+            bool hasSourceProject)
+        {
+            var locations = PreservedAppLocations(
+                preservedStartup,
+                path => path.EndsWith(
+                    "App.xaml.cs",
+                    StringComparison.OrdinalIgnoreCase) || Path.GetFileName(path).StartsWith("MainWindow.xaml", StringComparison.OrdinalIgnoreCase));
+            return new MigrationTodo
+            {
+                Id = "UWMIG004",
+                Category = "startup-lifecycle",
+                Priority = "required",
+                Summary =
+                    "Port startup, activation and window content from preserved UWP startup definitions",
+                Reason =
+                    "The target-owned desktop bootstrap cannot be replaced by UWP startup files. Source MainWindow may be a Page rather than a desktop Window; preserve its content and callers through an explicit target-owned integration/rename, including coordinated x:Class/code-behind identity, without discarding source intent.",
+                Locations = locations,
+                AffectedFeatures = ["application-startup"],
+                TouchSet = new MigrationTodoTouchSet
+                {
+                    Paths =
+                    [
+                        "App.xaml.cs",
+                        "MainWindow.xaml",
+                        "MainWindow.xaml.cs"
+                    ],
+                    ConflictKeys = ["startup-bootstrap"]
+                },
+                Guidance = new MigrationRepairGuidance
+                {
+                    ReasonCode = "preserved-uwp-startup-contract-requires-port",
+                    Facts = locations.Select(location =>
+                        new MigrationGuidanceFact
+                        {
+                            Id = $"preserved-startup-reference:{location.Path}",
+                            Summary =
+                                $"The source startup implementation is preserved at {location.Path}; its launch, activation, and window side effects must be mapped into the target-owned bootstrap.",
+                            Locations = [location]
+                        }).Append(new MigrationGuidanceFact
+                        {
+                            Id = "target-startup-ownership",
+                            Summary = hasSourceProject
+                            ? "The target template owns App.xaml.cs and MainWindow; dependency preparation may proceed independently, while integrated startup verification waits for dependency integration."
+                            : "The target template owns App.xaml.cs and MainWindow."
+                        }).ToList(),
+                    Classification = new MigrationGuidanceClassification
+                    {
+                        Status = "ambiguous",
+                        Summary =
+                            "The source startup implementation is authoritative, but each lifecycle side effect needs a target owner before it can be ported safely.",
+                        Candidates =
+                        [
+                            new()
+                            {
+                                Type = "startup-lifecycle-port",
+                                Confidence = "high",
+                                Reason =
+                                    "App.xaml.cs commonly owns launch, activation, window creation, and startup side effects."
+                            }
+                        ],
+                        DiscriminatingTests =
+                        [
+                            "Trace source launch and activation handlers to their visible and persistent side effects.",
+                            "Launch the target through each required entry path and verify the first window, page, payload, and startup side effects."
+                        ]
+                    },
+                    CandidateStrategiesExhaustive = false,
+                    CandidateStrategies =
+                    [
+                        new()
+                        {
+                            Id = "port-startup-contract",
+                            Summary =
+                                "Port source launch and activation behavior into the target-owned desktop bootstrap.",
+                            Actions =
+                            [
+                                "Trace source launch/activation handlers and window creation.",
+                                "Integrate required behavior without replacing the WinUI template bootstrap."
+                            ],
+                            Preconditions =
+                            [
+                                "The source startup invariant and owning target Window are known."
+                            ],
+                            Risks =
+                            [
+                                "Copying the UWP App class can reintroduce Window.Current or invalid lifecycle assumptions."
+                            ]
+                        }
+                    ],
+                    ForbiddenShortcuts =
+                    [
+                        "Do not overwrite the WinUI App.xaml.cs or MainWindow bootstrap with the preserved UWP file.",
+                        "Do not drop source startup side effects because the target launches.",
+                        "Do not treat a successful build as proof that activation payloads or window ownership are preserved."
+                    ],
+                    CompletionConditions =
+                    [
+                        "Every source startup or activation side effect has an explicit target owner.",
+                        "The actual inventoried startup surface passes with the intended initial window, content, and startup side effects."
+                    ],
+                    CompletionChecks =
+                    [
+                        new()
+                        {
+                            Id = "startup-replay-passed",
+                            Summary =
+                                "Bind the actual inventoried startup surface that exposes the target startup invariant.",
+                            VerificationKind = "surface-binding",
+                            Target = "UWMIG004",
+                            Expected = "passed",
+                            AssertionIds = ["target-reachable", "uia-structure-match"]
+                        },
+                        new()
+                        {
+                            Id = "source-startup-contract-review",
+                            Summary = "Review launch/activation payloads, ownership, ordering and side effects separately from UIA structure.",
+                            VerificationKind = "todo-resolution-evidence", Target = "UWMIG004", Expected = "terminal-with-evidence"
+                        }
+                    ]
+                }
+            };
+        }
+
+        private static List<MigrationLocation> PreservedAppLocations(
+            IReadOnlyList<string> preservedStartup,
+            Func<string, bool> predicate) =>
+            preservedStartup.Where(predicate)
+                .Select(path => new MigrationLocation
+                {
+                    Path = NormalizePath(Path.Combine(
+                        ".uwp-source",
+                        path + ".reference"))
+                })
+                .ToList();
+
+        private static MigrationTodo CreateProjectDependenciesTodo(
+            IReadOnlyList<string> sourceProjects,
+            MigrationDependencyAnalysis dependencyAnalysis)
+        {
+            var locations = sourceProjects.Select(path => new MigrationLocation
+            {
+                Path = NormalizePath(Path.Combine(
+                    ".uwp-source",
+                    Path.GetFileName(path) + ".reference"))
+            }).ToList();
+            var facts = new List<MigrationGuidanceFact>();
+            foreach (var (package, index) in dependencyAnalysis.PackageReferences
+                .OrderBy(package => package.SourceProject, StringComparer.Ordinal)
+                .ThenBy(package => package.Id, StringComparer.Ordinal)
+                .ThenBy(package => package.Version, StringComparer.Ordinal)
+                .Select((package, index) => (package, index)))
+            {
+                facts.Add(new MigrationGuidanceFact
+                {
+                    Id = $"package-reference:{index}",
+                    Summary =
+                        $"Package '{package.Id}' version '{package.Version ?? "<unspecified>"}' is declared by '{package.SourceProject}' with resolution '{package.ResolutionStatus}' and compatibility '{package.CompatibilityStatus}'"
+                        + (string.IsNullOrWhiteSpace(package.Condition)
+                            ? "."
+                            : $" under condition '{package.Condition}'."),
+                    Locations =
+                    [
+                        new()
+                        {
+                            Path = SourceProjectEvidencePath(package.SourceProject),
+                            Line = package.Line
+                        }
+                    ]
+                });
+            }
+            foreach (var (projectReference, index) in dependencyAnalysis.ProjectReferences
+                .OrderBy(reference => reference.SourceProject, StringComparer.Ordinal)
+                .ThenBy(reference => reference.Include, StringComparer.Ordinal)
+                .Select((reference, index) => (reference, index)))
+            {
+                facts.Add(new MigrationGuidanceFact
+                {
+                    Id = $"project-reference:{index}",
+                    Summary =
+                        $"Project reference '{projectReference.Include}' from '{projectReference.SourceProject}' resolves as '{projectReference.ResolvedPath ?? "<unresolved>"}' with resolution '{projectReference.ResolutionStatus}', compatibility '{projectReference.CompatibilityStatus}', and outsideSourceRoot={projectReference.OutsideSourceRoot.ToString().ToLowerInvariant()}.",
+                    Locations =
+                    [
+                        new()
+                        {
+                            Path = SourceProjectEvidencePath(projectReference.SourceProject),
+                            Line = projectReference.Line
+                        }
+                    ]
+                });
+            }
+            foreach (var (issue, index) in dependencyAnalysis.Issues
+                .OrderBy(issue => issue.SourceProject, StringComparer.Ordinal)
+                .ThenBy(issue => issue.Kind, StringComparer.Ordinal)
+                .Select((issue, index) => (issue, index)))
+            {
+                facts.Add(new MigrationGuidanceFact
+                {
+                    Id = $"dependency-inspection-issue:{index}",
+                    Summary =
+                        $"Dependency inspection issue '{issue.Kind}' affects '{issue.SourceProject}': {issue.Reason}",
+                    Locations =
+                    [
+                        new() {                         Path = SourceProjectEvidencePath(issue.SourceProject) }
+                    ]
+                });
+            }
+            if (facts.Count == 0)
+            {
+                facts.Add(new MigrationGuidanceFact
+                {
+                    Id = "source-project-inventory",
+                    Summary =
+                        $"Dependency analysis inspected {dependencyAnalysis.Projects.Count} source project(s) and found no package/project references or inspection issues.",
+                    Locations = locations
+                });
+            }
+            return new MigrationTodo
+            {
+                Id = "UWMIG003",
+                Category = "project-dependencies",
+                Priority = "required",
+                Summary =
+                    "Review UWP project references, linked content, and dependencies",
+                Reason =
+                    "Use dependencyAnalysis for the source project-reference graph. Project/package references and files linked from outside the source root require an explicit target-compatibility decision before they can be migrated safely.",
+                Locations = locations,
+                AffectedStates = ["target-build"],
+                AffectedFeatures =
+                [
+                    "dependency-contracts",
+                    "project-graph"
+                ],
+                TouchSet = new MigrationTodoTouchSet
+                {
+                    Paths =
+                    [
+                        "*.csproj",
+                        "Directory.Packages.props",
+                        "Directory.Build.props"
+                    ],
+                    ProjectItems =
+                    [
+                        "PackageReference",
+                        "ProjectReference",
+                        "Content",
+                        "PRIResource"
+                    ],
+                    ConflictKeys =
+                    [
+                        "dependency-contract",
+                        "target-project-graph"
+                    ]
+                },
+                Guidance = new MigrationRepairGuidance
+                {
+                    ReasonCode = "source-dependency-contract-requires-decision",
+                    Facts = facts,
+                    Classification = new MigrationGuidanceClassification
+                    {
+                        Status = dependencyAnalysis.Issues.Count == 0
+                            ? "provisional"
+                            : "ambiguous",
+                        Summary =
+                            "Dependency declarations are authoritative; target compatibility remains provisional until the consumed API contract is compared.",
+                        Candidates =
+                        [
+                            new()
+                            {
+                                Type = "target-compatible-dependency",
+                                Confidence = "medium",
+                                Reason =
+                                    "A source package or project may have a WinUI-compatible release with a compatible consumed contract."
+                            },
+                            new()
+                            {
+                                Type = "target-owned-adapter-or-port",
+                                Confidence = "medium",
+                                Reason =
+                                    "Contract differences may require an adapter, source port, or equivalent target implementation."
+                            }
+                        ],
+                        DiscriminatingTests =
+                        [
+                            "Inventory the exact source dependency members consumed by reachable application code.",
+                            "Build and replay the dependent feature against the selected target contract."
+                        ]
+                    },
+                    CandidateStrategiesExhaustive = false,
+                    CandidateStrategies =
+                    [
+                        new()
+                        {
+                            Id = "use-compatible-target-dependency",
+                            Summary =
+                                "Use a target-compatible package or project only when its consumed contract is compatible.",
+                            Actions =
+                            [
+                                "Compare consumed source members, events, async behavior, and ownership assumptions.",
+                                "Reference the compatible target dependency and verify each affected feature."
+                            ],
+                            Preconditions =
+                            [
+                                "A maintained target-compatible dependency exists.",
+                                "Its consumed contract is proven compatible."
+                            ],
+                            Risks =
+                            [
+                                "Matching package names or type shapes can hide semantic incompatibilities."
+                            ]
+                        },
+                        new()
+                        {
+                            Id = "create-target-owned-compatibility-boundary",
+                            Summary =
+                                "Use a target-owned adapter, maintainable source port, or equivalent implementation for an incompatible contract.",
+                            Actions =
+                            [
+                                "Define the minimum consumed source invariant.",
+                                "Implement the compatibility boundary in the migrated solution and validate it through its consumers."
+                            ],
+                            Preconditions =
+                            [
+                                "The consumed source contract and target ownership boundary are known."
+                            ],
+                            Risks =
+                            [
+                                "Type-shaped shims can compile while dropping events, state changes, errors, or lifetime behavior."
+                            ]
+                        }
+                    ],
+                    ForbiddenShortcuts =
+                    [
+                        "Do not delete a dependency or linked item solely to obtain a clean build.",
+                        "Do not substitute a similarly named package without comparing the consumed contract.",
+                        "Do not keep target project references to source-checkout or machine-specific paths."
+                    ],
+                    CompletionConditions =
+                    [
+                        "Every source package and project reference has a recorded target compatibility decision.",
+                        "Every consumed dependency contract is implemented by the selected target dependency, adapter, port, or equivalent.",
+                        "The target project graph is contained and the analyzer-enabled build succeeds."
+                    ],
+                    CompletionChecks =
+                    [
+                        new()
+                        {
+                            Id = "dependency-contract-review",
+                            Summary =
+                                "Review the target implementation of each consumed source dependency contract.",
+                            VerificationKind = "dependency-contract-review",
+                            Target = "dependencyAnalysis",
+                            Expected =
+                                "The selected target dependency, adapter, or port preserves consumed members, events, errors, and ownership behavior; source declarations remain unchanged."
+                        },
+                        new()
+                        {
+                            Id = "target-project-graph-contained",
+                            Summary =
+                                "The target project graph has no incomplete ownership or portability issue.",
+                            VerificationKind = "report-field",
+                            Target = "mechanicalVerification.targetProjectGraph.status",
+                            Expected = "passed"
+                        },
+                        new()
+                        {
+                            Id = "target-build-passed",
+                            Summary =
+                                "The analyzer-enabled target build succeeds after dependency decisions.",
+                            VerificationKind = "build-attestation",
+                            Target = "target-build",
+                            Expected = "passed"
+                        }
+                    ]
+                }
+            };
+        }
+
+        private static MigrationTodo CreateManifestTodo(
+            string targetRoot,
+            IReadOnlyList<string> manifests,
+            List<string> activationCategories,
+            MigrationActivationAnalysis activationAnalysis)
+        {
+            var locations = manifests.Select(path => new MigrationLocation
+            {
+                Path = NormalizePath(Path.GetRelativePath(targetRoot, path))
+            }).ToList();
+            var features = activationCategories.Count == 0
+                ? ["manifest-capabilities"]
+                : activationCategories
+                    .Select(category => $"activation:{category}")
+                    .Prepend("manifest-capabilities")
+                    .ToList();
+            var affectedStates = activationCategories.Count == 0
+                ? ["app-launch"]
+                : activationCategories
+                    .Select(category => $"activation:{category}")
+                    .ToList();
+            return new MigrationTodo
+            {
+                Id = "UWMIG002",
+                Category = "manifest",
+                Priority = "required",
+                Summary =
+                    "Review UWP manifest capabilities and extensions for WinUI 3 desktop",
+                Reason =
+                    "Safe activation declarations may be migrated mechanically, but application lifecycle routing and runtime activation behavior still require semantic implementation and validation.",
+                Locations = locations,
+                AffectedStates = affectedStates,
+                AffectedFeatures = features,
+                TouchSet = new MigrationTodoTouchSet
+                {
+                    Paths =
+                    [
+                        "Package.appxmanifest",
+                        "App.xaml.cs"
+                    ],
+                    ConflictKeys =
+                    [
+                        "activation-routing",
+                        "startup-bootstrap"
+                    ]
+                },
+                Guidance = new MigrationRepairGuidance
+                {
+                    ReasonCode = "manifest-contract-requires-desktop-review",
+                    Facts = new List<MigrationGuidanceFact>
+                    {
+                        new()
+                        {
+                            Id = "preserved-source-manifest",
+                            Summary =
+                                $"The UWP manifest was preserved for review at {string.Join(", ", locations.Select(location => location.Path))}.",
+                            Locations = locations
+                        },
+                        new()
+                        {
+                            Id = "activation-contract-analysis",
+                            Summary =
+                                $"Activation analysis found {activationAnalysis.Contracts.Count} contract(s), {activationAnalysis.Issues.Count} issue(s), and status '{activationAnalysis.Status}'.",
+                            Locations = locations
+                        }
+                    }.Concat(activationAnalysis.Contracts
+                        .OrderBy(contract => contract.Id, StringComparer.Ordinal)
+                        .Select((contract, index) => new MigrationGuidanceFact
+                        {
+                            Id = activationAnalysis.Contracts.Count(candidate => candidate.Id == contract.Id) > 1
+                                ? $"activation-contract:{contract.Id}:{index}" : $"activation-contract:{contract.Id}",
+                            Summary =
+                                $"Activation contract '{contract.Id}' category '{contract.Category}' uses source schema '{contract.SourceSchema}', migration status '{contract.MigrationStatus}', target schema '{contract.TargetSchema ?? "<none>"}', and verification status '{contract.VerificationStatus}'.",
+                            Locations = [new() { Path = SourceProjectEvidencePath(contract.SourceLocation.Path), Line = contract.SourceLocation.Line }]
+                        }))
+                        .Concat(activationAnalysis.Issues
+                            .OrderBy(issue => issue.Kind, StringComparer.Ordinal)
+                            .Select((issue, index) => new MigrationGuidanceFact
+                            {
+                                Id = $"activation-inspection-issue:{index}",
+                                Summary =
+                                    $"Activation inspection issue '{issue.Kind}' with severity '{issue.Severity}': {issue.Reason}",
+                                Locations = issue.Location is null
+                                    ? [.. locations]
+                                    : [issue.Location]
+                            }))
+                        .ToList(),
+                    Classification = new MigrationGuidanceClassification
+                    {
+                        Status = activationAnalysis.Issues.Count == 0
+                            ? "confirmed"
+                            : "ambiguous",
+                        Summary =
+                            "Manifest declarations are confirmed source facts; desktop declaration support and lifecycle routing require separate validation.",
+                        Candidates =
+                        [
+                            new()
+                            {
+                                Type = "mechanically-migrated-declaration",
+                                Confidence = activationAnalysis.Status == "passed"
+                                    ? "high"
+                                    : "medium",
+                                Reason =
+                                    "Supported protocol and file-association declarations may already be present in the target manifest."
+                            },
+                            new()
+                            {
+                                Type = "semantic-activation-routing",
+                                Confidence = "high",
+                                Reason =
+                                    "Runtime activation routing remains application-owned even when the declaration migrates mechanically."
+                            }
+                        ],
+                        DiscriminatingTests =
+                        [
+                            "Compare each source capability/extension with the target manifest declaration and desktop support contract.",
+                            "Invoke every declared activation category and verify target routing, payload handling, and visible state."
+                        ]
+                    },
+                    CandidateStrategiesExhaustive = false,
+                    MechanicallyAppliedTransforms =
+                    [
+                        new()
+                        {
+                            Id = "UWMIG-ACTIVATION-MANIFEST",
+                            Summary =
+                                "Supported deterministic activation declarations were migrated before semantic review."
+                        }
+                    ],
+                    CandidateStrategies =
+                    [
+                        new()
+                        {
+                            Id = "retain-supported-desktop-declaration",
+                            Summary =
+                                "Retain the mechanically migrated declaration when Windows App SDK desktop support and source semantics match.",
+                            Actions =
+                            [
+                                "Verify the target manifest schema and declaration payload.",
+                                "Connect the activation callback to the target-owned startup/window routing path."
+                            ],
+                            Preconditions =
+                            [
+                                "The declaration category is supported for the selected deployment model.",
+                                "The source activation payload contract is known."
+                            ],
+                            Risks =
+                            [
+                                "A valid declaration without runtime routing can launch the app but lose the activation payload."
+                            ]
+                        },
+                        new()
+                        {
+                            Id = "implement-desktop-equivalent-contract",
+                            Summary =
+                                "Use an explicit desktop capability, registration, or application-owned equivalent when the UWP declaration is not directly portable.",
+                            Actions =
+                            [
+                                "Identify the desktop authority and lifecycle contract for the feature.",
+                                "Implement registration and runtime handling in the target solution."
+                            ],
+                            Preconditions =
+                            [
+                                "Authoritative platform evidence identifies the required desktop contract."
+                            ],
+                            Risks =
+                            [
+                                "Inventing manifest namespaces or interop contracts can create declarations that package but never work."
+                            ]
+                        }
+                    ],
+                    ForbiddenShortcuts =
+                    [
+                        "Do not copy the UWP manifest over the WinUI package manifest.",
+                        "Do not invent unsupported manifest namespaces or interop interfaces.",
+                        "Do not mark activation complete after declaration migration without replaying the activation payload."
+                    ],
+                    CompletionConditions =
+                    [
+                        "Every source capability and extension has a target declaration, explicit equivalent, or evidence-backed exclusion.",
+                        "Every activation category routes its payload to the intended target state.",
+                        "Target manifest verification and activation replay pass."
+                    ],
+                    CompletionChecks =
+                    [
+                        new()
+                        {
+                            Id = "activation-contract-review",
+                            Summary =
+                                "Review desktop declarations and activation routing against the source contracts.",
+                            VerificationKind = "activation-contract-review",
+                            Target = "activationAnalysis",
+                            Expected =
+                                "Every source capability and extension has a target declaration, explicit equivalent, or evidence-backed exclusion; each activation category delivers its payload to the intended destination with the source repeat-activation and error behavior."
+                        },
+                        new()
+                        {
+                            Id = "target-build-passed",
+                            Summary =
+                                "The analyzer-enabled target build succeeds after manifest migration.",
+                            VerificationKind = "build-attestation",
+                            Target = "target-build",
+                            Expected = "passed"
+                        }
+                    ]
+                }
+            };
+        }
+
+        private static MigrationTodo CreateDispatcherResidualTodo(
+            List<MigrationLocation> locations) => new()
+            {
+                Id = "UWMIG005",
+                Category = "dispatcher",
+                Priority = "required",
+                Summary = "Review remaining Dispatcher and CoreDispatcher operations",
+                Reason = "Only this/unqualified DependencyObject.Dispatcher.HasThreadAccess in proven Page code-behind is converted. Other receiver identities, partial/inherited members and RunAsync completion require code-specific review; an application-owned dispatcher may need no change.",
+                Locations = locations,
+                Guidance = new MigrationRepairGuidance
+                {
+                    ReasonCode = "dispatcher-operation-requires-semantic-port",
+                    Classification = ProvisionalClassification("Receiver identity and callback/thread behavior require source-specific proof.", "uwp-dispatcher-operation", "application-owned-dispatcher"),
+                    Facts = [new() { Id = "dispatcher-residual-detected", Summary = "Dispatcher-like syntax remains; no callback scheduling or completion semantics were changed.", Locations = locations }],
+                    MechanicallyAppliedTransforms = [new() { Id = "UWMIG-DISPATCHER", Summary = "Only a proven Page's this/unqualified inherited HasThreadAccess receiver is converted." }],
+                    CandidateStrategies =
+                [
+                    new()
+                    {
+                        Id = "use-dispatcher-queue", Summary = "Use the relevant WinUI object's DispatcherQueue for a confirmed UWP dispatcher operation.",
+                        Actions = ["Resolve the operation's owning UI object.", "Preserve await completion, ordering, priority intent, exceptions and enqueue rejection; TryEnqueue alone is not equivalent to an awaited RunAsync."],
+                        Preconditions = ["The receiver is the UWP dispatcher and the owning WinUI object is known."],
+                        Risks = ["Fire-and-forget callbacks hide errors or change completion ordering."]
+                    },
+                    new()
+                    {
+                        Id = "remove-unnecessary-dispatch", Summary = "Invoke directly only after proving every caller is already on the owning UI thread.",
+                        Actions = ["Trace every caller and preserve asynchronous completion."],
+                        Preconditions = ["Every caller is proven to run on the owning UI thread."],
+                        Risks = ["Removing necessary dispatch introduces cross-thread access."]
+                    }
+                ],
+                    ForbiddenShortcuts = ["Do not replace asynchronous dispatch with an unobserved fire-and-forget task.", "Do not use an unrelated window or control's DispatcherQueue.", "Do not change an application-owned dispatcher simply because its name matches."],
+                    CompletionConditions = ["Resolve each receiver's actual type.", "For confirmed UWP operations verify owning-thread execution, completion ordering, enqueue rejection and exception behavior; record specialized or human evidence separately from UIA structure."]
+                }
+            };
+
+        private static MigrationTodo CreateWindowingResidualTodo(
+            List<MigrationLocation> locations) => new()
+            {
+                Id = "UWMIG007",
+                Category = "windowing",
+                Priority = "required",
+                Summary = "Replace confirmed platform Window.Current with an explicit owner",
+                Reason = "The correct replacement depends on the operation's window, lifetime and coordinate contract, not on a process-wide active-window guess.",
+                Locations = locations,
+                Guidance = new MigrationRepairGuidance
+                {
+                    ReasonCode = "window-current-requires-explicit-owner",
+                    Facts = [new() { Id = "window-current-residual-detected", Summary = "Target source contains a confirmed platform Window.Current receiver.", Locations = locations }],
+                    CandidateStrategies =
+                [
+                    new() { Id = "pass-owning-window", Summary = "Carry the owning Window through the existing composition boundary.", Preconditions = ["The affected UI flow's owner is known."], Actions = ["Pass the live owner without imposing a new navigation/MVVM architecture."], Risks = ["A cached stale Window retains closed UI or routes work to the wrong window."] },
+                    new() { Id = "use-app-window-or-xaml-root", Summary = "Choose the narrower AppWindow, HWND or XamlRoot contract only when it matches intent.", Preconditions = ["The operation's required behavior is defined."], Actions = ["Resolve the narrower contract from the actual owner."], Risks = ["These contracts are not interchangeable."] }
+                ],
+                    ForbiddenShortcuts = ["Do not introduce a process-wide Window singleton unless the application is proven to be permanently single-window.", "Do not select an arbitrary active window when ownership is ambiguous."],
+                    CompletionConditions = ["No incompatible platform Window.Current remains.", "Every affected path uses its actual live owner and preserves lifecycle behavior."]
+                }
+            };
+
+        private static MigrationTodo CreateWindowSizingResidualTodo(
+            List<MigrationLocation> locations) => new()
+            {
+                Id = "UWMIG008",
+                Category = "window-sizing",
+                Priority = "required",
+                Summary = "Resolve the intended Window.Current.Bounds coordinate contract",
+                Reason = "For XAML layout, use the owning loaded element's XamlRoot.Size after readiness; initial window bounds may be zero. For physical/window management coordinates choose an appropriate owner-based AppWindow/Win32 contract and preserve units, DPI and update timing.",
+                Locations = locations
+            };
+
+        private static MigrationTodo CreateDisplayInformationResidualTodo(
+            List<MigrationLocation> locations) => new()
+            {
+                Id = "UWMIG009",
+                Category = "display-information",
+                Priority = "required",
+                Summary = "Resolve the display API identity, SDK/profile and intended property",
+                Reason = "First prove the receiver's type and selected Windows App SDK/Windows SDK version and packaged/unpackaged profile. For confirmed Windows.Graphics.Display.DisplayInformation.GetForCurrentView, distinguish XAML rasterization scale from monitor orientation and other display properties. XamlRoot.RasterizationScale may fit XAML DPI; API-specific HWND interop or monitor APIs may fit other contracts. Preserve ownership, update events, units and multi-monitor behavior; no universal interop prohibition or Win32 route is prescribed.",
+                Locations = locations,
+                Guidance = new()
+                {
+                    ReasonCode = "display-api-identity-and-profile-review",
+                    Classification = ProvisionalClassification("Name spelling does not establish a platform receiver or a particular interop route.", "platform-display-information", "application-owned-display-contract"),
+                    ForbiddenShortcuts = ["Do not change an application-owned API or assert that a versioned interop interface is universally unavailable."],
+                    CompletionConditions = ["Resolve original and target type identity, selected SDK/profile, owner, units and update events; record source-specific semantic evidence."]
+                }
+            };
+
+        private static MigrationTodo CreateXamlItemsPanelTodo(
+            List<MigrationLocation> locations) => new()
+            {
+                Id = "UWMIG010",
+                Category = "xaml-items-panel",
+                Priority = "required",
+                Summary = "Replace remaining VirtualizingStackPanel elements with a WinUI-compatible items panel",
+                Reason = "Only a sole, empty VirtualizingStackPanel child of ItemsPanelTemplate with attributes known to be supported by ItemsStackPanel is converted automatically. Review other contexts and translate VirtualizingStackPanel-specific properties or attached virtualization settings before replacing the element.",
+                Locations = locations
+                .DistinctBy(location => (location.Path, location.Line))
+                .ToList()
+            };
+
+        private static MigrationTodo CreateLegacyNamespaceResidualTodo(
+            List<MigrationLocation> locations) => new()
+            {
+                Id = "UWMIG011",
+                Category = "legacy-xaml-namespace",
+                Priority = "required",
+                Summary = "Resolve Windows.UI.Xaml references left after the mechanical namespace pass",
+                Reason = "The namespace transform promises that no unexplained Windows.UI.Xaml references remain in inspectable target text.",
+                Locations = locations
+            };
+
+        private static MigrationTodo CreateProjectItemsTodo(
+            ProjectItemMigrationResult projectItems) => new()
+            {
+                Id = "UWMIG012",
+                Category = "project-items",
+                Priority = "required",
+                Summary = "Resolve source Content or PRIResource items that could not be migrated deterministically",
+                Reason = "Conditional, wildcard, external, metadata-bearing, missing, or non-Include source project items require explicit mechanical accounting. Use 'winapp-migrate uwp decide-project-item' to prove target coverage or record a constrained target-platform exclusion. This resolves deterministic accounting only and does not establish behavioral parity.",
+                Locations = projectItems.UnresolvedItems
+                .Concat(projectItems.MissingTargetItems)
+                .ToList()
+            };
+
+        private static MigrationTodo CreateTargetProjectGraphTodo(
+            MigrationTargetProjectGraphVerification targetProjectGraph) => new()
+            {
+                Id = "UWMIG013",
+                Category = "target-project-graph",
+                Priority = "required",
+                Summary =
+                "Resolve target project ownership or portability issues",
+                Reason =
+                $"{targetProjectGraph.Issues.Count} target project issue(s) require contained, target-relative file ownership. Move nested projects outside the entry default-item root or add active exclusions/removals where applicable, and copy external file items under the migration target instead of depending on source-checkout or machine-specific paths.",
+                Locations = targetProjectGraph.Issues
+                .SelectMany(issue => issue.SamplePaths)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(path => new MigrationLocation
+                {
+                    Path = path
+                })
+                .ToList()
+            };
+
+        private static MigrationTodo CreateNullTemplateSelectorTodo(
+            List<NullTemplateSelectorFinding> findings,
+            string? previousStatus)
+        {
+            var locations = findings
+                .SelectMany(finding =>
+                    finding.XamlLocations.Append(finding.CodeLocation))
+                .DistinctBy(location => (location.Path, location.Line))
+                .OrderBy(location => location.Path, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(location => location.Line)
+                .ToList();
+            var facts = new List<MigrationGuidanceFact>();
+            foreach (var finding in findings)
+            {
+                facts.Add(new MigrationGuidanceFact
+                {
+                    Id = "selector-consumed-by-navigation-view",
+                    Summary =
+                        $"NavigationView.MenuItemTemplateSelector consumes {finding.SelectorType}.",
+                    Locations = finding.XamlLocations
+                });
+                facts.Add(new MigrationGuidanceFact
+                {
+                    Id = "selector-has-null-fallback",
+                    Summary =
+                        $"{finding.SelectorType}.SelectTemplateCore has an explicit null or base-call spelling. Its base identity, return value and runtime reachability require review; a base call is not proof of null.",
+                    Locations = [finding.CodeLocation]
+                });
+            }
+
+            return new MigrationTodo
+            {
+                Id = "UWMIG014",
+                Category = "navigation-view-item-template",
+                Priority = "required",
+                Status = string.IsNullOrWhiteSpace(previousStatus)
+                    ? "pending"
+                    : previousStatus,
+                Summary = "Review a potentially reachable NavigationView selector fallback",
+                Reason = "The syntactic selector/resource association and null/base-call spelling are provisional evidence, not proof of a runtime failure. Resolve the actual DataTemplateSelector base, effective resource scope and items reaching that branch. Preserve supported native presentation and non-null custom base behavior; change a fallback only when the selected WinUI version and reachable items require it.",
+                Locations = locations,
+                Guidance = new MigrationRepairGuidance
+                {
+                    ReasonCode = "navigation-view-selector-null-fallback",
+                    Classification = ProvisionalClassification("Syntax alone does not prove selector base identity, null behavior or branch reachability.", "reachable-null-fallback", "custom-base-or-unreachable-fallback"),
+                    Facts = facts,
+                    CandidateStrategies =
+                    [
+                        new()
+                        {
+                            Id = "preserve-native-items",
+                            Summary = "Preserve NavigationView's native item and separator presentation while customizing only selected item types.",
+                            Actions =
+                            [
+                                "Keep native NavigationView items and separators on their built-in presentation path.",
+                                "Apply custom content through a container style or content-template path only for the selected item types."
+                            ],
+                            Preconditions =
+                            [
+                                "Only a subset of item types needs custom content."
+                            ],
+                            Risks =
+                            [
+                                "Replacing the whole item template can discard native NavigationView item behavior, layout, or separator presentation."
+                            ]
+                        },
+                        new()
+                        {
+                            Id = "provide-non-null-default-template",
+                            Summary = "Return an explicit non-null default DataTemplate for every fallback item.",
+                            Actions =
+                            [
+                                "Define a default DataTemplate that represents the complete fallback item set.",
+                                "Return that template instead of null or the base selector fallback."
+                            ],
+                            Preconditions =
+                            [
+                                "The fallback is proven reachable and null for actual consumed items, and those items intentionally share the same presentation."
+                            ],
+                            Risks =
+                            [
+                                "A generic fallback can flatten native item types, separators, accessibility, or selected-state visuals."
+                            ]
+                        }
+                    ],
+                    ForbiddenShortcuts =
+                    [
+                        "Do not assume a generic TextBlock template preserves native NavigationView items or separators.",
+                        "Do not replace the NavigationViewItem ControlTemplate to recreate selection visuals when a container ContentTemplate preserves the native item behavior.",
+                        "Do not treat successful navigation as proof that selected-state visuals are correct.",
+                        "Do not change a custom base fallback without resolving its identity, return behavior and reachable input types."
+                    ],
+                    CompletionConditions =
+                    [
+                        "The application starts without a null-template failure.",
+                        "Native or default NavigationView items and separators retain their intended presentation.",
+                        "The custom item type uses its intended template.",
+                        "When selection is expected, evidence explicitly verifies the selected-state property or visual state."
+                    ]
+                }
+            };
+        }
+
+        private static MigrationTodo CreateCoreWindowResidualTodo(
+            List<MigrationLocation> locations,
+            string? previousStatus) => new()
+            {
+                Id = "UWMIG015",
+                Category = "core-window",
+                Priority = "required",
+                Status = string.IsNullOrWhiteSpace(previousStatus)
+                ? "pending"
+                : previousStatus,
+                Summary = "Replace remaining UWP CoreWindow usage with API-specific WinUI desktop contracts",
+                Reason = "Only an unambiguous CoreWindow.GetForCurrentThread().GetKeyState(...) call has a deterministic InputKeyboardSource replacement. Aliases, shadowed receivers, and other CoreWindow members require an explicit semantic decision.",
+                Locations = locations,
+                Guidance = new MigrationRepairGuidance
+                {
+                    ReasonCode = "core-window-usage-requires-semantic-port",
+                    Facts =
+                [
+                    new()
+                    {
+                        Id = "core-window-residual-detected",
+                        Summary = "Target C# still contains a direct, aliased, or ambiguous Windows.UI.Core.CoreWindow usage that was not safe to rewrite mechanically.",
+                        Locations = locations
+                    }
+                ],
+                    MechanicallyAppliedTransforms =
+                [
+                    new()
+                    {
+                        Id = "UWMIG-KEY-STATE",
+                        Summary = "Unambiguous UWP CoreWindow.GetForCurrentThread().GetKeyState(...) calls are rewritten to fully qualified Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(...)."
+                    }
+                ],
+                    CandidateStrategies =
+                [
+                    new()
+                    {
+                        Id = "resolve-key-state-receiver",
+                        Summary = "Resolve aliases or shadowing, then use InputKeyboardSource for current-thread key state.",
+                        Actions =
+                        [
+                            "Prove the receiver denotes Windows.UI.Core.CoreWindow rather than an application type or value.",
+                            "Replace only the GetForCurrentThread().GetKeyState(...) operation with Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(...), preserving the original argument."
+                        ],
+                        Preconditions =
+                        [
+                            "The source operation reads the current thread's key state."
+                        ],
+                        Risks =
+                        [
+                            "Rewriting an ambiguous receiver can change application-owned behavior or fail to compile."
+                        ]
+                    },
+                    new()
+                    {
+                        Id = "select-api-specific-window-contract",
+                        Summary = "Port non-keyboard CoreWindow behavior to the WinUI desktop contract that owns the operation.",
+                        Actions =
+                        [
+                            "Classify whether the operation needs a Microsoft.UI.Xaml.Window, AppWindow, HWND, XamlRoot, DispatcherQueue, or another API-specific service.",
+                            "Pass or resolve that owner explicitly and verify the original lifecycle, threading, and multi-window behavior."
+                        ],
+                        Preconditions =
+                        [
+                            "The source CoreWindow member and its observable behavior have been identified."
+                        ],
+                        Risks =
+                        [
+                            "Treating all CoreWindow members as one window abstraction can change ownership, lifetime, coordinates, or thread affinity."
+                        ]
+                    }
+                ],
+                    ForbiddenShortcuts =
+                [
+                    "Do not globally replace CoreWindow with Microsoft.UI.Xaml.Window, AppWindow, or Window.Current.",
+                    "Do not rewrite aliases or shadowed CoreWindow receivers without proving their symbol identity.",
+                    "Do not classify CoreWindow keyboard state as a Dispatcher, Window.Current, or DisplayInformation residual.",
+                    "Do not preserve a UWP CoreWindow call merely because the target compiles against an unrelated compatibility type."
+                ],
+                    CompletionConditions =
+                [
+                    "No Windows.UI.Core.CoreWindow usage or UWP CoreWindow alias remains in target code.",
+                    "Every current-thread key-state read uses Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread with the original key argument.",
+                    "Every other former CoreWindow operation uses an explicit API-specific WinUI desktop owner.",
+                    "Affected keyboard, threading, lifecycle, and multi-window behavior is verified on every reachable path."
+                ]
+                }
+            };
+
+        private static MigrationTodo CreatePickerResidualTodo(
+            List<MigrationLocation> locations) => new()
+            {
+                Id = "UWMIG016",
+                Category = "system-picker",
+                Priority = "required",
+                Summary = "Resolve picker identity and preserve selection/cancellation behavior",
+                Reason = "Picker-like syntax is provisional. Confirm the actual API and SDK/deployment profile: Windows.Storage.Pickers may require HWND initialization and delegated system UI, whereas Windows App SDK or application-owned pickers have different contracts. Preserve opening, selection, cancellation and app-owned state; UIA structure does not prove picker result behavior.",
+                Locations = locations,
+                Guidance = new MigrationRepairGuidance
+                {
+                    ReasonCode = "system-picker-requires-delegated-window-evidence",
+                    Facts = [new() { Id = "picker-api-detected", Summary = "Source contains picker-like names, not yet a proven Windows PickerHost identity.", Authority = "provisional-detection", Locations = locations }],
+                    Classification = new()
+                    {
+                        Status = "provisional",
+                        Summary = "Resolve API identity and deployment/version before selecting a strategy.",
+                        Candidates = [new() { Type = "windows-storage-picker", Confidence = "low", Reason = "Name spelling alone does not prove WinRT binding." }, new() { Type = "other-picker-contract", Confidence = "low", Reason = "The receiver could be a Windows App SDK or application-owned type." }],
+                        DiscriminatingTests = ["Resolve the type symbol against the actual selected target SDK and inspect the call's owner and initialization contract."]
+                    },
+                    CandidateStrategies = [new()
+                {
+                    Id = "preserve-picker-with-explicit-owner", Summary = "Initialize a confirmed Windows.Storage.Pickers flow using its actual owning Window's HWND when required.",
+                    Preconditions = ["Type identity, selected SDK/profile and HWND initialization requirements are proven."],
+                    Actions = ["Resolve the initiating Window, initialize the supported picker and preserve select/cancel and restoration semantics."],
+                    Risks = ["A wrong owner breaks modality; delegated selection/cancellation require specialized or human validation."]
+                }],
+                    ForbiddenShortcuts = ["Do not remove the app-owned surface that launches the picker because PickerHost runs in another process.", "Do not authorize arbitrary external-process windows as migration evidence.", "Do not represent picker selection, cancellation, or restoration as machine-verified UI Surface Parity."],
+                    CompletionConditions = ["The actual picker type and SDK/profile are documented.", "The app-owned launch surface is inventoried before seal-contract.", "Owner initialization follows the resolved API's contract.", "Selection and cancellation behavior are reported as separate human or specialized validation work."]
+                }
+            };
+
+        private static MigrationTodo CreateUwpCompatibilityTodo(
+            List<MigrationUwpResidual> residuals) => new()
+            {
+                Id = "UWMIG017",
+                Category = "target-uwp-compatibility",
+                Priority = "required",
+                Summary = "Remove incompatible UWP APIs and project settings from the desktop target.",
+                Reason = "Current target source inspection found incompatible UWP contracts; TODO labels and UI surface proof do not clear them.",
+                Locations = residuals.Select(issue => issue.Location).ToList(),
+                Guidance = new MigrationRepairGuidance
+                {
+                    ReasonCode = "incompatible-target-uwp-residue",
+                    Facts = residuals.Select((issue, index) => new MigrationGuidanceFact
+                    {
+                        Id = $"uwp-residue-{index + 1}",
+                        Summary = $"{issue.RuleId}: {issue.Reason} {issue.RequiredResolution}",
+                        Locations = [issue.Location]
+                    }).ToList(),
+                    CompletionConditions = ["The current target source and project files contain no known incompatible UWP contracts."],
+                    CompletionChecks =
+                [
+                    new()
+                    {
+                        Id = "current-target-uwp-compatibility",
+                        Summary = "Current target files pass the incompatible UWP residue check.",
+                        VerificationKind = "target-uwp-compatibility",
+                        Target = "target-source",
+                        Expected = "passed"
+                    }
+                ]
+                }
+            };
+
+        private static MigrationTodo CreateSourceBuildContractTodo(
+            List<MigrationLocation> locations) => new()
+            {
+                Id = "UWMIG018",
+                Category = "source-build-contract",
+                Priority = "required",
+                Summary = "Resolve preserved source build ownership and custom build controls",
+                Reason = "Files with uncertain source Compile/Page ownership, startup collisions and source build-control files are preserved as references, not activated by target SDK globs. Source exclusion properties, conditional/default-item switches and custom build controls prevent inference of default Compile ownership. Custom imports/properties require a target-owned semantic decision, not decide-project-item.",
+                Locations = locations.DistinctBy(location => (location.Path, location.Line)).ToList(),
+                Guidance = new MigrationRepairGuidance
+                {
+                    ReasonCode = "source-build-contract-requires-review",
+                    Facts = locations.Select((location, index) => new MigrationGuidanceFact
+                    { Id = $"preserved-source-build:{index}", Summary = $"Target-relative reference '{location.Path}' preserves source build intent; it is not an active target build item. Review the original declaration at the cited line before deciding target ownership.", Locations = [location] }).ToList(),
+                    CompletionConditions = ["Inspect every preserved declaration/file, retain its intended active or inactive ownership, and implement required custom build behavior in the target without changing the source evidence."],
+                    ForbiddenShortcuts = ["Do not compile every preserved file or copy Directory.Build files merely to silence this TODO.", "Do not delete source behavior or change source conditions to manufacture successful accounting."],
+                    CompletionChecks = [new() { Id = "source-build-contract-review", Summary = "The source build declarations have evidence-backed target ownership decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG018", Expected = "terminal-with-evidence" }]
+                }
+            };
+
+        private static MigrationTodo CreateUncertainNamespaceTextTodo(
+            List<MigrationLocation> locations,
+            string fingerprint,
+            MigrationTodo? previous)
+        {
+            var factSummary = $"Namespace-like strings/data remain unchanged; no semantic type binding was inferred. Current text fingerprint: {fingerprint}";
+            return new MigrationTodo
+            {
+                Id = "UWMIG019",
+                Category = "uncertain-type-text",
+                Priority = "recommended",
+                Status = previous?.Guidance?.Facts.FirstOrDefault(fact => fact.Id == "unchanged-namespace-like-text")?.Summary == factSummary ? previous.Status : "pending",
+                Summary = "Distinguish unchanged business text from reflection/serialized type contracts",
+                Reason = "Namespace-like data and C# literal values were preserved unchanged. Spelling alone proves neither a type reference nor a migration failure; inspect actual consumers before changing any value.",
+                Locations = locations,
+                Guidance = new()
+                {
+                    ReasonCode = "namespace-text-is-not-type-identity",
+                    Classification = ProvisionalClassification("Trace actual consumers before interpreting preserved data as runtime type names.", "runtime-type-contract", "ordinary-business-data"),
+                    Facts = [new() { Id = "unchanged-namespace-like-text", Summary = factSummary, Authority = "provisional-detection", Locations = locations }],
+                    ForbiddenShortcuts = ["Do not rename business keys, messages, documentation or serialized identities just to clear a namespace substring.", "Do not assume JSON fields named type are reflection contracts."],
+                    CompletionConditions = ["Identify actual reflection/type-lookup consumers if any; change only proven platform contracts and preserve serialized compatibility.", "For ordinary business data, resolve with no-change rationale and evidence."],
+                    CompletionChecks = [new() { Id = "type-text-consumer-review", Summary = "Evidence distinguishes business text from runtime type contracts.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG019", Expected = "terminal-with-evidence" }]
+                }
+            };
+        }
+
+        private static MigrationTodo CreateTargetSupportProfileTodo(
+            MigrationLocation location,
+            string targetFramework,
+            string targetPlatformMinVersion,
+            string sdkVersion,
+            string windowsPackageType,
+            bool scaffoldManifestPresent) => new()
+            {
+                Id = "UWMIG020",
+                Category = "target-support-profile",
+                Priority = "required",
+                Summary = "Confirm the scaffold's versioned SDK, minimum OS and deployment contract",
+                Reason = "The official winui template owns target infrastructure; source UWP SDK/deployment assumptions are not copied. Resolve version-dependent feature support and packaged/unpackaged behavior against this actual target before choosing platform strategies.",
+                Locations = [location],
+                Guidance = new()
+                {
+                    ReasonCode = "target-sdk-and-deployment-profile-review",
+                    Facts = [new()
+                {
+                    Id = "selected-target-profile",
+                    Summary = $"TargetFramework={targetFramework}; TargetPlatformMinVersion={targetPlatformMinVersion}; WindowsAppSDK={sdkVersion}; WindowsPackageType={windowsPackageType}; scaffoldManifestPresent={scaffoldManifestPresent}. These are declared template facts, not evaluated feature-support claims.",
+                    Locations = [location]
+                }],
+                    ForbiddenShortcuts = ["Do not infer universal unsupported APIs from historical documentation.", "Do not make optional MVVM, HTTP, navigation, binding or MessageDialog-to-ContentDialog modernization mandatory.", "Do not change deployment merely to bypass a build or verification failure."],
+                    CompletionConditions = ["Record evaluated SDK/minimum OS/deployment values and check source constraints.", "Verify each feature against that version/profile; packaged/unpackaged activation and versioned background/OAuth/capture or experimental support require their own supported contracts."],
+                    CompletionChecks = [new() { Id = "target-profile-review", Summary = "The actual target profile and source constraints have evidence-backed decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG020", Expected = "terminal-with-evidence" }]
+                }
+            };
+
+        private static MigrationTodo CreateSourceInspectionCoverageTodo(
+            IReadOnlyList<string> uninspectedSourcePaths) => new()
+            {
+                Id = "UWMIG022",
+                Category = "source-inspection-coverage",
+                Priority = "required",
+                Summary = "Resolve source paths not safely inspected by the mechanical inventory",
+                Reason = "Reparse-point children are not traversed. File accounting covers inventoried eligible paths, not opaque descendants or byte/runtime equivalence; full source coverage cannot be claimed.",
+                Locations = [new() { Path = ".uwp-source" }],
+                Guidance = new()
+                {
+                    ReasonCode = "source-reparse-path-not-inspected",
+                    Facts = [new() { Id = "opaque-original-source-paths", Summary = $"Original source-root paths not inspected: {string.Join(", ", uninspectedSourcePaths)}. No target file or preserved byte snapshot exists for these paths.", Authority = "provisional-detection" }],
+                    CompletionConditions = ["Review the original-source-root paths and provide ordinary contained source files for any required behavior, or an evidence-backed explicit exclusion; do not follow links implicitly."],
+                    CompletionChecks = [new() { Id = "source-inspection-scope-review", Summary = "Opaque source paths have evidence-backed coverage decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG022", Expected = "terminal-with-evidence" }]
+                }
+            };
+
+        private static MigrationTodo CreateUnresolvedApiIdentityTodo(
+            List<MigrationLocation> locations,
+            string? previousStatus) => new()
+            {
+                Id = "UWMIG023",
+                Category = "unresolved-api-identity",
+                Priority = "required",
+                Status = previousStatus ?? "pending",
+                Summary = "Resolve ambiguous current-window/view receiver identities",
+                Reason = "Unqualified current-window/view-like syntax has no confirmed platform binding. Resolve the original and target types, dependency/alias/inheritance context and SDK profile before choosing a port; an application-owned API may require no change.",
+                Locations = locations,
+                Guidance = new()
+                {
+                    ReasonCode = "api-spelling-does-not-prove-platform-identity",
+                    Classification = ProvisionalClassification("The API spelling is unresolved, not a confirmed incompatible-platform finding.", "platform-current-view-contract", "application-owned-api"),
+                    ForbiddenShortcuts = ["Do not rewrite a business API or suppress a qualified platform finding solely because another class has the same short name."],
+                    CompletionChecks = [new() { Id = "api-binding-review", Summary = "Actual original/target receiver bindings and required behavior have evidence-backed decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG023", Expected = "terminal-with-evidence" }]
+                }
+            };
+
+        private static MigrationGuidanceClassification ProvisionalClassification(
+            string summary, string platform, string other) => new()
+            {
+                Status = "provisional",
+                Summary = summary,
+                Candidates = [new() { Type = platform, Confidence = "low", Reason = "Syntactic detection is not runtime/type/context proof." }, new() { Type = other, Confidence = "low", Reason = "Application-owned or unreachable behavior may require no change." }],
+                DiscriminatingTests = ["Resolve original and current bindings and the actual SDK/deployment profile, then inspect reachable callers and validate the intended behavior."]
+            };
+    }
+}

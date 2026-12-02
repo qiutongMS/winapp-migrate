@@ -193,22 +193,7 @@ public static partial class MechanicalMigration
             }
             if (locations.Count == 0)
                 return;
-            report.Todos.Add(new MigrationTodo
-            {
-                Id = "UWMIG018", Category = "source-build-contract", Priority = "required",
-                Summary = "Resolve preserved source build ownership and custom build controls",
-                Reason = "Files with uncertain source Compile/Page ownership, startup collisions and source build-control files are preserved as references, not activated by target SDK globs. Source exclusion properties, conditional/default-item switches and custom build controls prevent inference of default Compile ownership. Custom imports/properties require a target-owned semantic decision, not decide-project-item.",
-                Locations = locations.DistinctBy(location => (location.Path, location.Line)).ToList(),
-                Guidance = new MigrationRepairGuidance
-                {
-                    ReasonCode = "source-build-contract-requires-review",
-                    Facts = locations.Select((location, index) => new MigrationGuidanceFact
-                    { Id = $"preserved-source-build:{index}", Summary = $"Target-relative reference '{location.Path}' preserves source build intent; it is not an active target build item. Review the original declaration at the cited line before deciding target ownership.", Locations = [location] }).ToList(),
-                    CompletionConditions = ["Inspect every preserved declaration/file, retain its intended active or inactive ownership, and implement required custom build behavior in the target without changing the source evidence."],
-                    ForbiddenShortcuts = ["Do not compile every preserved file or copy Directory.Build files merely to silence this TODO.", "Do not delete source behavior or change source conditions to manufacture successful accounting."],
-                    CompletionChecks = [new() { Id = "source-build-contract-review", Summary = "The source build declarations have evidence-backed target ownership decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG018", Expected = "terminal-with-evidence" }]
-                }
-            });
+            report.Todos.Add(CreateSourceBuildContractTodo(locations));
         }
     }
 }

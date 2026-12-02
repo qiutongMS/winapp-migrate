@@ -165,17 +165,7 @@ public static partial class MechanicalMigration
 
             if (residualLocations.Count > 0)
             {
-                report.Todos.Add(new MigrationTodo
-                {
-                    Id = "UWMIG010",
-                    Category = "xaml-items-panel",
-                    Priority = "required",
-                    Summary = "Replace remaining VirtualizingStackPanel elements with a WinUI-compatible items panel",
-                    Reason = "Only a sole, empty VirtualizingStackPanel child of ItemsPanelTemplate with attributes known to be supported by ItemsStackPanel is converted automatically. Review other contexts and translate VirtualizingStackPanel-specific properties or attached virtualization settings before replacing the element.",
-                    Locations = residualLocations
-                        .DistinctBy(location => (location.Path, location.Line))
-                        .ToList()
-                });
+                report.Todos.Add(CreateXamlItemsPanelTodo(residualLocations));
             }
 
             Console.Out.WriteLine(

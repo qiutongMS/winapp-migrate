@@ -452,20 +452,7 @@ public static partial class MechanicalMigration
             report.MechanicalVerification.Inventory.UninspectedSourcePaths = uninspectedSourcePaths;
             report.MechanicalVerification.Inventory.CoverageStatus = uninspectedSourcePaths.Count == 0 ? "complete" : "partial";
             if (uninspectedSourcePaths.Count > 0)
-                report.Todos.Add(new()
-                {
-                    Id = "UWMIG022", Category = "source-inspection-coverage", Priority = "required",
-                    Summary = "Resolve source paths not safely inspected by the mechanical inventory",
-                    Reason = "Reparse-point children are not traversed. File accounting covers inventoried eligible paths, not opaque descendants or byte/runtime equivalence; full source coverage cannot be claimed.",
-                    Locations = [new() { Path = ".uwp-source" }],
-                    Guidance = new()
-                    {
-                        ReasonCode = "source-reparse-path-not-inspected",
-                        Facts = [new() { Id = "opaque-original-source-paths", Summary = $"Original source-root paths not inspected: {string.Join(", ", uninspectedSourcePaths)}. No target file or preserved byte snapshot exists for these paths.", Authority = "provisional-detection" }],
-                        CompletionConditions = ["Review the original-source-root paths and provide ordinary contained source files for any required behavior, or an evidence-backed explicit exclusion; do not follow links implicitly."],
-                        CompletionChecks = [new() { Id = "source-inspection-scope-review", Summary = "Opaque source paths have evidence-backed coverage decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG022", Expected = "terminal-with-evidence" }]
-                    }
-                });
+                report.Todos.Add(CreateSourceInspectionCoverageTodo(uninspectedSourcePaths));
             report.Status = report.MechanicalVerification.Status == "passed"
                 ? "mechanical-migration-complete"
                 : "mechanical-verification-failed";
