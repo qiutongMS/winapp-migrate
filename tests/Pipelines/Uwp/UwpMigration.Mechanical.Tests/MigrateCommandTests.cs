@@ -1463,16 +1463,18 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
     }
 
     [TestMethod]
-    public async Task Migrate_ReportsDisplayInformationWithApiSpecificGuidance()
+    [DataRow("RawPixelsPerViewPixel")]
+    [DataRow("CurrentOrientation")]
+    public async Task Migrate_ReportsDisplayInformationWithApiSpecificGuidance(string property)
     {
         var source = await CreateUwpSourceAsync("DisplayInformationApp");
         await WriteAsync(source, "MainPage.xaml", "<Page x:Class=\"SDKTemplate.MainPage\" />");
-        await WriteAsync(source, "MainPage.xaml.cs", """
+        await WriteAsync(source, "MainPage.xaml.cs", $$"""
             using Windows.Graphics.Display;
             namespace SDKTemplate;
             public partial class MainPage
             {
-                DisplayInformation Current() => DisplayInformation.GetForCurrentView();
+                object Current() => DisplayInformation.GetForCurrentView().{{property}};
             }
             """);
         var (target, exit, output) = await MigrateAsync(
@@ -1485,6 +1487,58 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         StringAssert.Contains(todo.GetProperty("reason").GetString(), "SDK");
         StringAssert.Contains(todo.GetProperty("reason").GetString(), "receiver's type");
         StringAssert.Contains(todo.GetProperty("reason").GetString(), "multi-monitor");
+        var guidance = todo.GetProperty("guidance");
+        var fact = guidance.GetProperty("facts").EnumerateArray().Single();
+        Assert.AreEqual("provisional-detection", fact.GetProperty("authority").GetString());
+        Assert.AreEqual(
+            todo.GetProperty("locations")[0].GetProperty("path").GetString(),
+            fact.GetProperty("locations")[0].GetProperty("path").GetString());
+        var strategies = guidance.GetProperty("candidateStrategies").EnumerateArray().ToArray();
+        var scale = strategies.Single(strategy => strategy.GetProperty("preconditions").EnumerateArray()
+            .Any(condition => condition.GetString()!.Contains("RawPixelsPerViewPixel", StringComparison.Ordinal)));
+        Assert.IsTrue(scale.GetProperty("actions").EnumerateArray()
+            .Any(action => action.GetString()!.Contains("XamlRoot.RasterizationScale", StringComparison.Ordinal)));
+        Assert.IsTrue(scale.GetProperty("actions").EnumerateArray()
+            .Any(action => action.GetString()!.Contains("PixelWidth", StringComparison.Ordinal)
+                && action.GetString()!.Contains("PixelHeight", StringComparison.Ordinal)
+                && action.GetString()!.Contains("BitmapEncoder", StringComparison.Ordinal)));
+        Assert.IsTrue(strategies.Any(strategy => strategy.GetProperty("actions").EnumerateArray()
+            .Any(action => action.GetString()!.Contains("CreateForWindowId", StringComparison.Ordinal))));
+        StringAssert.Contains(await ReadAsync(target, "MainPage.xaml.cs"), $"GetForCurrentView().{property}");
+    }
+
+    [TestMethod]
+    public async Task Migrate_DisplayInformationGuidanceDoesNotForcePlatformRepairOnAppOwnedType()
+    {
+        var source = await CreateUwpSourceAsync("OwnedDisplayApp");
+        const string code = """
+            namespace Example;
+            public class DisplayInformation
+            {
+                public static DisplayInformation GetForCurrentView() => new();
+                public double RawPixelsPerViewPixel => 1.25;
+            }
+            public class Capture
+            {
+                public double Scale() => DisplayInformation.GetForCurrentView().RawPixelsPerViewPixel;
+            }
+            """;
+        await WriteAsync(source, "Display.cs", code);
+        var (target, exit, output) = await MigrateAsync(
+            source, "owned-display-output", "OwnedDisplayApp");
+
+        Assert.AreEqual(0, exit, output);
+        Assert.AreEqual(code, await ReadAsync(target, "Display.cs"));
+        using var report = await ReadReportAsync(target);
+        var guidance = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG009")
+            .GetProperty("guidance");
+        Assert.AreEqual("provisional", guidance.GetProperty("classification").GetProperty("status").GetString());
+        Assert.IsTrue(guidance.GetProperty("facts").EnumerateArray()
+            .All(fact => fact.GetProperty("authority").GetString() == "provisional-detection"));
+        Assert.IsTrue(guidance.GetProperty("candidateStrategies").EnumerateArray()
+            .All(strategy => strategy.GetProperty("preconditions").EnumerateArray()
+                .Any(condition => condition.GetString()!.Contains("Windows.Graphics.Display.DisplayInformation", StringComparison.Ordinal))));
     }
 
     [TestMethod]

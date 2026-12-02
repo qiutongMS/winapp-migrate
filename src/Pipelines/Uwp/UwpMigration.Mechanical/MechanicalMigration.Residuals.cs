@@ -172,9 +172,54 @@ public static partial class MechanicalMigration
                 Guidance = new()
                 {
                     ReasonCode = "display-api-identity-and-profile-review",
+                    Facts = [new()
+                    {
+                        Id = "display-call-residual-detected",
+                        Summary = "GetForCurrentView-like syntax remains at these locations; receiver identity, consumed display properties and owning UI have not been established.",
+                        Authority = "provisional-detection",
+                        Locations = locations
+                    }],
                     Classification = ProvisionalClassification("Name spelling does not establish a platform receiver or a particular interop route.", "platform-display-information", "application-owned-display-contract"),
-                    ForbiddenShortcuts = ["Do not change an application-owned API or assert that a versioned interop interface is universally unavailable."],
-                    CompletionConditions = ["Resolve original and target type identity, selected SDK/profile, owner, units and update events; record source-specific semantic evidence."]
+                    CandidateStrategies =
+                    [
+                        new()
+                        {
+                            Id = "use-owning-xaml-scale",
+                            Summary = "Use the consuming XAML element's scale for a confirmed XAML rasterization contract.",
+                            Preconditions = ["The receiver is Windows.Graphics.Display.DisplayInformation and RawPixelsPerViewPixel is consumed as the owning XAML element's DIP-to-physical-pixel scale."],
+                            Actions =
+                            [
+                                "Read the consuming element's XamlRoot.RasterizationScale on its UI thread after it is attached and loaded; XamlRoot can be null in a constructor. For capture, also wait for nonzero arranged ActualWidth/ActualHeight and preserve the source's readiness/error behavior.",
+                                "If scale feeds RenderTargetBitmap, trace ActualWidth/ActualHeight through the selected RenderAsync overload and preserve the source's rounding and single DIP-to-pixel conversion; do not apply scale twice or silently substitute native rendering dimensions.",
+                                "Await RenderAsync before GetPixelsAsync. Pass the actual bitmap.PixelWidth and bitmap.PixelHeight to BitmapEncoder, not assumed request dimensions: texture limits can shrink the result. Preserve the source's pixel format, alpha mode, DPI metadata, asynchronous errors and real file output.",
+                                "Re-read the live owner's scale for each capture. If the source reacts to DPI changes, preserve that behavior through XamlRoot.Changed and detach handlers when the owner changes or ends."
+                            ],
+                            Risks = ["A stale or unready XamlRoot selects the wrong scale; double scaling or encoding requested rather than actual pixel dimensions corrupts capture output."]
+                        },
+                        new()
+                        {
+                            Id = "use-window-owned-display-contract",
+                            Summary = "Resolve a window or monitor display API for properties that XAML scale does not represent.",
+                            Preconditions = ["The receiver is Windows.Graphics.Display.DisplayInformation, and the source consumes display properties or events beyond XAML rasterization scale."],
+                            Actions =
+                            [
+                                "Inventory consumed properties and events, then check their support in the selected SDK/profile. Where supported, Microsoft.Graphics.Display.DisplayInformation.CreateForWindowId uses the actual top-level WindowId and requires a thread with a running DispatcherQueue; otherwise resolve documented API-specific interop or monitor APIs.",
+                                "Preserve the actual owner's monitor selection, property units, change notifications and subscription lifetime; XamlRoot.RasterizationScale alone does not replace orientation, color-profile or other display contracts."
+                            ],
+                            Risks = ["A similarly named API may omit consumed properties or change event semantics; an arbitrary active window can select a different monitor."]
+                        }
+                    ],
+                    ForbiddenShortcuts =
+                    [
+                        "Do not change an application-owned API or assert that a versioned interop interface is universally unavailable.",
+                        "Do not substitute fixed DPI, scale 1 or an unrelated process-wide window for the source's live owning-element scale.",
+                        "Do not report successful capture from UI text alone, hard-code pixel dimensions, or hide rendering/encoding failures."
+                    ],
+                    CompletionConditions =
+                    [
+                        "Resolve original and target type identity, selected SDK/profile, owner, units and update events; record source-specific semantic evidence.",
+                        "For XAML capture consumers, check the actual saved image's dimensions and content at non-100% scale and after relevant DPI/monitor changes; preserve source rounding, readiness, encoding and failure behavior. UIA reachability alone does not verify image pixels."
+                    ]
                 }
             });
         }
