@@ -440,6 +440,189 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
     }
 
     [TestMethod]
+    public async Task Migrate_DependencyGuidanceLocatesSiblingDeclarationsInRealFiles()
+    {
+        var source = await CreateUwpSourceAsync("DependencyLocations");
+        var first = _tempDirectory.CreateSubdirectory(@"First\Shared");
+        var second = _tempDirectory.CreateSubdirectory(@"Second\Shared");
+        await WriteAsync(source, "DependencyLocations.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>uap10.0</TargetFramework></PropertyGroup>
+              <ItemGroup>
+                <ProjectReference Include="..\First\Shared\Shared.csproj" />
+                <ProjectReference Include="..\Second\Shared\Shared.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
+        await WriteAsync(first, "Shared.csproj", """
+            <Project><ItemGroup>
+              <PackageReference Include="First.Package" Version="1.0" />
+            </ItemGroup></Project>
+            """);
+        await WriteAsync(second, "Shared.csproj", """
+            <Project><ItemGroup>
+              <PackageReference Include="Second.Package" Version="2.0" />
+            </ItemGroup></Project>
+            """);
+
+        var (target, exit, output) = await MigrateAsync(
+            source, "dependency-locations-output", "DependencyLocationsApp");
+
+        Assert.AreEqual(0, exit, output);
+        using var report = await ReadReportAsync(target);
+        var facts = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG003")
+            .GetProperty("guidance").GetProperty("facts").EnumerateArray()
+            .Where(fact => fact.GetProperty("id").GetString()!.StartsWith("package-reference:", StringComparison.Ordinal))
+            .ToList();
+        Assert.HasCount(2, facts);
+        var evidencePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var fact in facts)
+        {
+            var location = fact.GetProperty("locations")[0];
+            var relative = location.GetProperty("path").GetString()!;
+            var evidence = Path.Combine(target.FullName, relative);
+            Assert.IsTrue(File.Exists(evidence), relative);
+            Assert.IsTrue(evidencePaths.Add(relative), "Same-named dependency projects must not share evidence.");
+            var lines = await File.ReadAllLinesAsync(evidence, TestContext.CancellationToken);
+            var declaration = lines[location.GetProperty("line").GetInt32() - 1];
+            StringAssert.Contains(declaration, fact.GetProperty("summary").GetString()!.Contains(
+                "First.Package", StringComparison.Ordinal) ? "First.Package" : "Second.Package");
+        }
+    }
+
+    [TestMethod]
+    public async Task Migrate_DependencyGuidanceConnectsBindingsCallbacksAndConsumerOperations()
+    {
+        var source = await CreateUwpSourceAsync("ConsumerApp");
+        await WriteAsync(source, "ConsumerApp.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>uap10.0</TargetFramework></PropertyGroup>
+              <ItemGroup><PackageReference Include="Vendor.Editor" Version="1.0" /></ItemGroup>
+            </Project>
+            """);
+        await WriteAsync(source, "MainPage.xaml", """
+            <Page x:Class="ConsumerApp.MainPage"
+                  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:editor="using:Vendor.Editor"
+                  xmlns:local="using:ConsumerApp">
+              <StackPanel>
+                <!-- <editor:FakeEditor x:Name="CommentOnly" /> -->
+                <local:OwnedControl />
+                <editor:CodeEditor x:Name="Editor" Text="{x:Bind Model.Text, Mode=TwoWay}"
+                                   Loading="Editor_Loading" KeyDown="Editor_KeyDown" />
+              </StackPanel>
+            </Page>
+            """);
+        var code = """
+            using Vendor.Editor;
+            namespace ConsumerApp;
+            public class OwnedControl { }
+            public partial class MainPage
+            {
+                async void Editor_Loading(object sender, object args)
+                {
+                    await Editor.RegisterCompletionItemProviderAsync("xml", Provider);
+                }
+                void Editor_KeyDown(CodeEditor sender, KeyArgs args)
+                {
+                    Model.Selection = Editor.SelectedText;
+                    args.Handled = true;
+                }
+                // void CommentOnly() { Editor.FakeCall(); }
+                string Unrelated() => "Editor.FakeCall()";
+            }
+            public class OtherPage
+            {
+                void Editor_KeyDown() { WrongReceiver.UnrelatedCall(); }
+            }
+            """;
+        await WriteAsync(source, "MainPage.xaml.cs", code);
+
+        var (target, exit, output) = await MigrateAsync(source, "consumer-output", "ConsumerAppApp");
+
+        Assert.AreEqual(0, exit, output);
+        using var report = await ReadReportAsync(target);
+        var guidance = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG003").GetProperty("guidance");
+        var facts = guidance.GetProperty("facts").EnumerateArray()
+            .Where(fact => fact.GetProperty("id").GetString()!.StartsWith("dependency-consumer:", StringComparison.Ordinal))
+            .ToList();
+        var summaries = string.Join("\n", facts.Select(fact => fact.GetProperty("summary").GetString()));
+        StringAssert.Contains(summaries, "Mode=TwoWay");
+        StringAssert.Contains(summaries, "RegisterCompletionItemProviderAsync");
+        StringAssert.Contains(summaries, "Editor.SelectedText");
+        StringAssert.Contains(summaries, "args.Handled = true");
+        Assert.DoesNotContain("FakeCall", summaries);
+        Assert.DoesNotContain("FakeEditor", summaries);
+        Assert.DoesNotContain("OwnedControl", summaries);
+        Assert.DoesNotContain("WrongReceiver", summaries);
+        foreach (var fact in facts)
+        {
+            Assert.AreEqual("provisional-detection", fact.GetProperty("authority").GetString());
+            foreach (var location in fact.GetProperty("locations").EnumerateArray())
+            {
+                var evidence = Path.Combine(target.FullName, location.GetProperty("path").GetString()!);
+                Assert.IsTrue(File.Exists(evidence), evidence);
+                var lines = await File.ReadAllLinesAsync(evidence, TestContext.CancellationToken);
+                var citedLine = lines[location.GetProperty("line").GetInt32() - 1];
+                if (fact.GetProperty("summary").GetString()!.Contains("'Vendor.Editor.CodeEditor'", StringComparison.Ordinal))
+                {
+                    StringAssert.Contains(citedLine, "<editor:CodeEditor");
+                }
+                else
+                {
+                    Assert.AreEqual(code, await File.ReadAllTextAsync(evidence, TestContext.CancellationToken));
+                    Assert.IsTrue(citedLine.Contains("Editor_Loading", StringComparison.Ordinal)
+                        || citedLine.Contains("Editor_KeyDown", StringComparison.Ordinal), citedLine);
+                }
+            }
+        }
+        Assert.AreEqual(code, await ReadAsync(source, "MainPage.xaml.cs"));
+        StringAssert.Contains(guidance.GetProperty("forbiddenShortcuts").ToString(), "synchronous");
+        StringAssert.Contains(guidance.GetProperty("completionConditions").ToString(), "UIA reachability");
+    }
+
+    [TestMethod]
+    public async Task Migrate_DependencyGuidanceBoundsSamplesAndReportsInvalidMarkup()
+    {
+        var source = await CreateUwpSourceAsync("BoundedConsumers");
+        await WriteAsync(source, "BoundedConsumers.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>uap10.0</TargetFramework></PropertyGroup>
+              <ItemGroup><PackageReference Include="Unrelated.Package" Version="1.0" /></ItemGroup>
+            </Project>
+            """);
+        for (var index = 0; index < 40; index++)
+        {
+            await WriteAsync(source, $"Page{index:D2}.xaml", $$"""
+                <Page xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                      xmlns:v="using:Unknown.Vendor"><v:Widget Value="{{index}}" /></Page>
+                """);
+        }
+        await WriteAsync(source, "Invalid.xaml", "<Page><Unclosed>");
+
+        var (target, exit, output) = await MigrateAsync(source, "bounded-consumers-output", "BoundedConsumersApp");
+
+        Assert.AreEqual(0, exit, output);
+        using var report = await ReadReportAsync(target);
+        var facts = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG003")
+            .GetProperty("guidance").GetProperty("facts").EnumerateArray().ToList();
+        var consumers = facts.Where(fact => fact.GetProperty("id").GetString()!
+            .StartsWith("dependency-consumer:", StringComparison.Ordinal)).ToList();
+        Assert.IsTrue(consumers.Count > 0 && consumers.Count < 40);
+        var scope = facts.Single(fact => fact.GetProperty("id").GetString() == "dependency-consumer-scope");
+        StringAssert.Contains(scope.GetProperty("summary").GetString(), "40");
+        StringAssert.Contains(scope.GetProperty("summary").GetString(), "not");
+        var inspection = facts.Single(fact => fact.GetProperty("id").GetString()!.StartsWith(
+            "dependency-consumer-inspection:", StringComparison.Ordinal));
+        StringAssert.Contains(inspection.GetProperty("summary").GetString(), "Invalid.xaml");
+        Assert.DoesNotContain("Unrelated.Package", consumers[0].GetProperty("summary").GetString()!);
+    }
+
+    [TestMethod]
     public async Task Migrate_RewritesReswResourceKeyNamespaces()
     {
         var source = await CreateUwpSourceAsync("LocalizedApp");
@@ -1463,16 +1646,18 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
     }
 
     [TestMethod]
-    public async Task Migrate_ReportsDisplayInformationWithApiSpecificGuidance()
+    [DataRow("RawPixelsPerViewPixel")]
+    [DataRow("CurrentOrientation")]
+    public async Task Migrate_ReportsDisplayInformationWithApiSpecificGuidance(string property)
     {
         var source = await CreateUwpSourceAsync("DisplayInformationApp");
         await WriteAsync(source, "MainPage.xaml", "<Page x:Class=\"SDKTemplate.MainPage\" />");
-        await WriteAsync(source, "MainPage.xaml.cs", """
+        await WriteAsync(source, "MainPage.xaml.cs", $$"""
             using Windows.Graphics.Display;
             namespace SDKTemplate;
             public partial class MainPage
             {
-                DisplayInformation Current() => DisplayInformation.GetForCurrentView();
+                object Current() => DisplayInformation.GetForCurrentView().{{property}};
             }
             """);
         var (target, exit, output) = await MigrateAsync(
@@ -1485,6 +1670,58 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         StringAssert.Contains(todo.GetProperty("reason").GetString(), "SDK");
         StringAssert.Contains(todo.GetProperty("reason").GetString(), "receiver's type");
         StringAssert.Contains(todo.GetProperty("reason").GetString(), "multi-monitor");
+        var guidance = todo.GetProperty("guidance");
+        var fact = guidance.GetProperty("facts").EnumerateArray().Single();
+        Assert.AreEqual("provisional-detection", fact.GetProperty("authority").GetString());
+        Assert.AreEqual(
+            todo.GetProperty("locations")[0].GetProperty("path").GetString(),
+            fact.GetProperty("locations")[0].GetProperty("path").GetString());
+        var strategies = guidance.GetProperty("candidateStrategies").EnumerateArray().ToArray();
+        var scale = strategies.Single(strategy => strategy.GetProperty("preconditions").EnumerateArray()
+            .Any(condition => condition.GetString()!.Contains("RawPixelsPerViewPixel", StringComparison.Ordinal)));
+        Assert.IsTrue(scale.GetProperty("actions").EnumerateArray()
+            .Any(action => action.GetString()!.Contains("XamlRoot.RasterizationScale", StringComparison.Ordinal)));
+        Assert.IsTrue(scale.GetProperty("actions").EnumerateArray()
+            .Any(action => action.GetString()!.Contains("PixelWidth", StringComparison.Ordinal)
+                && action.GetString()!.Contains("PixelHeight", StringComparison.Ordinal)
+                && action.GetString()!.Contains("BitmapEncoder", StringComparison.Ordinal)));
+        Assert.IsTrue(strategies.Any(strategy => strategy.GetProperty("actions").EnumerateArray()
+            .Any(action => action.GetString()!.Contains("CreateForWindowId", StringComparison.Ordinal))));
+        StringAssert.Contains(await ReadAsync(target, "MainPage.xaml.cs"), $"GetForCurrentView().{property}");
+    }
+
+    [TestMethod]
+    public async Task Migrate_DisplayInformationGuidanceDoesNotForcePlatformRepairOnAppOwnedType()
+    {
+        var source = await CreateUwpSourceAsync("OwnedDisplayApp");
+        const string code = """
+            namespace Example;
+            public class DisplayInformation
+            {
+                public static DisplayInformation GetForCurrentView() => new();
+                public double RawPixelsPerViewPixel => 1.25;
+            }
+            public class Capture
+            {
+                public double Scale() => DisplayInformation.GetForCurrentView().RawPixelsPerViewPixel;
+            }
+            """;
+        await WriteAsync(source, "Display.cs", code);
+        var (target, exit, output) = await MigrateAsync(
+            source, "owned-display-output", "OwnedDisplayApp");
+
+        Assert.AreEqual(0, exit, output);
+        Assert.AreEqual(code, await ReadAsync(target, "Display.cs"));
+        using var report = await ReadReportAsync(target);
+        var guidance = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG009")
+            .GetProperty("guidance");
+        Assert.AreEqual("provisional", guidance.GetProperty("classification").GetProperty("status").GetString());
+        Assert.IsTrue(guidance.GetProperty("facts").EnumerateArray()
+            .All(fact => fact.GetProperty("authority").GetString() == "provisional-detection"));
+        Assert.IsTrue(guidance.GetProperty("candidateStrategies").EnumerateArray()
+            .All(strategy => strategy.GetProperty("preconditions").EnumerateArray()
+                .Any(condition => condition.GetString()!.Contains("Windows.Graphics.Display.DisplayInformation", StringComparison.Ordinal))));
     }
 
     [TestMethod]

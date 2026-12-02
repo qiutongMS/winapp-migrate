@@ -323,7 +323,7 @@ public static partial class MechanicalMigration
             }
 
             // ── 2. Preserve UWP .csproj / .appxmanifest under .uwp-source/ ───────
-            PreserveUwpReferences(sourceRoot, targetRoot, preservedStartup, report);
+            PreserveUwpReferences(sourceRoot, targetRoot, sourceFiles, preservedStartup, report);
             AddSourceBuildContractTodo(
                 sourceRoot, sourceProject, preservedBuildFiles, copied.Concat(preservedStartup), report);
             var rootedStartupFiles = 0;
@@ -546,6 +546,7 @@ public static partial class MechanicalMigration
         private static void PreserveUwpReferences(
             string sourceRoot,
             string targetRoot,
+            IReadOnlyList<string> sourceFiles,
             IReadOnlyList<string> preservedStartup,
             MigrationReport report)
         {
@@ -566,6 +567,9 @@ public static partial class MechanicalMigration
             else
             {
                 report.Todos.Add(CreateProjectDependenciesTodo(
+                    sourceRoot,
+                    targetRoot,
+                    sourceFiles,
                     csprojs,
                     report.DependencyAnalysis));
             }
