@@ -866,7 +866,8 @@ public static partial class MechanicalMigration
             };
 
         private static MigrationTodo CreateXamlItemsPanelTodo(
-            List<MigrationLocation> locations) => new()
+            List<MigrationLocation> locations,
+            List<MigrationGuidanceFact> facts) => new()
             {
                 Id = "UWMIG010",
                 Category = "xaml-items-panel",
@@ -875,7 +876,49 @@ public static partial class MechanicalMigration
                 Reason = "Only a sole, empty VirtualizingStackPanel child of ItemsPanelTemplate with attributes known to be supported by ItemsStackPanel is converted automatically. Review other contexts and translate VirtualizingStackPanel-specific properties or attached virtualization settings before replacing the element.",
                 Locations = locations
                 .DistinctBy(location => (location.Path, location.Line))
-                .ToList()
+                .ToList(),
+                Guidance = new()
+                {
+                    ReasonCode = "items-panel-context-requires-review",
+                    Facts = facts,
+                    Classification = ProvisionalClassification(
+                        "Panel spelling and static resource context are detection hints, not proof of platform identity or the effective owning ItemsControl.",
+                        "platform-items-panel", "application-owned-panel"),
+                    CandidateStrategies =
+                    [
+                        new()
+                        {
+                            Id = "port-platform-items-panel",
+                            Summary = "Select a supported panel for the actual platform ItemsControl and translate its consumed settings.",
+                            Preconditions = ["The panel is a platform type and its effective ItemsControl, ItemsPanelTemplate and style scope are known."],
+                            Actions =
+                            [
+                                "Start at each fact's rejection reason, template key and cited style files. Follow ItemsPanel/StaticResource references to the actual owning control; a resource-key match alone does not prove effective resource lookup.",
+                                "Use ItemsStackPanel only where the selected WinUI control supports it. Translate each cited unsupported attribute, attached setting and type-targeted style rather than copying legacy settings unchanged.",
+                                "Preserve orientation, grouping, scrolling, realization/virtualization and item-container behavior; exercise enough items to observe scrolling and realization, not just the first visible items."
+                            ],
+                            Risks = ["A panel that builds can still lose virtualization, style application or the owning control's item behavior."]
+                        },
+                        new()
+                        {
+                            Id = "preserve-nonstandard-panel-contract",
+                            Summary = "Port non-template layout or custom panel behavior through a target-owned layout implementation.",
+                            Preconditions = ["The cited nonstandard parent, multiple children, child content or custom settings are required by the source."],
+                            Actions = ["Inspect the cited parent and source layout behavior, then choose a supported layout/panel without dropping children or replacing the consuming control to silence the TODO."],
+                            Risks = ["A name-only replacement can discard layout children or change measurement, scrolling and ownership."]
+                        },
+                        new()
+                        {
+                            Id = "retain-application-owned-panel",
+                            Summary = "Keep an application-owned type when its target contract remains valid.",
+                            Preconditions = ["The namespace/type is proven application-owned rather than the platform VirtualizingStackPanel."],
+                            Actions = ["Inspect that implementation and its consumers; record a no-change decision only with actual target compatibility evidence."],
+                            Risks = ["A matching short name is not a platform binding or a reason to rewrite business controls."]
+                        }
+                    ],
+                    ForbiddenShortcuts = ["Do not globally replace panel names, drop unsupported attributes/children, or erase styles just to clear the TODO.", "Do not interpret a syntactic implicit-style match as proof that the style is effective at every panel."],
+                    CompletionConditions = ["Every residual has a type/context decision; required layout, styles, scrolling and virtualization behavior are preserved.", "Report untested realization, grouping or input behavior separately; build and UIA reachability alone do not prove it."]
+                }
             };
 
         private static MigrationTodo CreateLegacyNamespaceResidualTodo(
@@ -890,7 +933,28 @@ public static partial class MechanicalMigration
             };
 
         private static MigrationTodo CreateProjectItemsTodo(
-            ProjectItemMigrationResult projectItems) => new()
+            ProjectItemMigrationResult projectItems)
+        {
+            var unresolved = projectItems.UnresolvedItems.ToHashSet(MigrationLocationComparer.Instance);
+            var facts = projectItems.DecisionRequiredItems
+                .Where(item => unresolved.Contains(item.SourceLocation))
+                .Select(item => new MigrationGuidanceFact
+                {
+                    Id = $"project-item:{item.Id}",
+                    Summary = $"Item '{item.Id}' in '{item.SourceProject}': {item.ItemType} {item.ItemOperation}='{item.Include}'; "
+                        + $"reason='{item.ReviewReason}'; expected target='{item.ExpectedTargetPath ?? "<unresolved>"}'; link='{item.Link ?? "<none>"}'; "
+                        + $"condition='{item.Condition ?? "<none>"}'; parent condition='{item.ParentCondition ?? "<none>"}'; "
+                        + $"metadata=[{string.Join("; ", item.Metadata.Select(metadata => $"{metadata.Name}={metadata.Value}"))}].",
+                    Locations = [item.SourceLocation]
+                })
+                .Concat(projectItems.MissingTargetItems.Select((location, index) => new MigrationGuidanceFact
+                {
+                    Id = $"missing-target-item:{index}",
+                    Summary = $"Target project-item coverage is still missing at '{location.Path}'; inspect the current evaluated kind, metadata and defining project rather than inferring coverage from a file on disk.",
+                    Locations = [location]
+                }))
+                .ToList();
+            return new()
             {
                 Id = "UWMIG012",
                 Category = "project-items",
@@ -899,8 +963,78 @@ public static partial class MechanicalMigration
                 Reason = "Conditional, wildcard, external, metadata-bearing, missing, or non-Include source project items require explicit mechanical accounting. Use 'winapp-migrate uwp decide-project-item' to prove target coverage or record a constrained target-platform exclusion. This resolves deterministic accounting only and does not establish behavioral parity.",
                 Locations = projectItems.UnresolvedItems
                 .Concat(projectItems.MissingTargetItems)
-                .ToList()
+                .ToList(),
+                Guidance = new()
+                {
+                    ReasonCode = "project-items-require-evaluated-ownership",
+                    Facts = facts,
+                    Classification = new()
+                    {
+                        Status = "provisional",
+                        Summary = "Source declarations and unresolved accounting are known; evaluated target ownership, metadata and defining origin determine the valid decision.",
+                        Candidates =
+                        [
+                            new() { Type = "evaluated-target-coverage", Confidence = "medium", Reason = "The current target may already include the item through a proven SDK default or explicit declaration." },
+                            new() { Type = "target-owned-replacement-or-disposition", Confidence = "medium", Reason = "External, conditional or expression-based source contracts may need copied content, a replacement or a constrained platform exclusion." }
+                        ],
+                        DiscriminatingTests = ["Use each cited project-item ID and reviewReason with mechanicalVerification.projectItems.decisionRequiredItems for the complete declaration.", "Compare evaluated FullPath, item kind, metadata and DefiningProject against the chosen strategy; file existence and an implicit include alone are not coverage proof."]
+                    },
+                    CandidateStrategies =
+                    [
+                        new()
+                        {
+                            Id = SdkDefaultItemStrategy,
+                            Summary = "Account for a source item through a proven SDK default.",
+                            Preconditions = ["The expected target path/kind and source metadata match an evaluated item defined by Microsoft.NET.Sdk default-item targets."],
+                            Actions = ["Inspect the evaluated DefiningProject before choosing sdk-default-item; an implicit PRIResource from another SDK import is not automatically a supported Microsoft.NET.Sdk default.", "Preserve required metadata and use decide-project-item with the actual item ID, sdk-default-item, rationale and --target-path."],
+                            Risks = ["Choosing a strategy from file extension or implicit inclusion can fail defining-origin checks or hide duplicate PRIResource entries."]
+                        },
+                        new()
+                        {
+                            Id = ExplicitTargetItemStrategy,
+                            Summary = "Account for a target-owned explicit item declaration.",
+                            Preconditions = ["A contained target project/import defines the expected target item and matching metadata."],
+                            Actions = ["Inspect the actual defining project and remove or disable conflicting defaults only where needed; preserve other items.", "Record explicit-target-item with --target-path, --target-item-type and the actual contained --evidence-file when supplied; recheck duplicate PRIResource ownership."],
+                            Risks = ["Adding Include on top of active defaults can create duplicate resources even when the file is present."]
+                        },
+                        new()
+                        {
+                            Id = CopiedLinkedContentStrategy,
+                            Summary = "Preserve available external or absolute source content under the target.",
+                            Preconditions = ["The source file is available and the source declaration's linked/expected package path is known."],
+                            Actions = ["Copy unchanged bytes to the target-owned linked/expected location, retain required metadata and add the evaluated target item.", "Record copied-linked-content with the item ID, rationale, --target-path and --target-item-type; let the command check hashes and defining ownership."],
+                            Risks = ["A Link path is not a source file; a genuinely missing source cannot be treated as a successful copy."]
+                        },
+                        new()
+                        {
+                            Id = TargetOwnedReplacementStrategy,
+                            Summary = "Represent a source declaration through an explicit target-owned replacement.",
+                            Preconditions = ["Conditional/wildcard/expression semantics or an intentional path/contract change require a replacement rather than byte-identical single-path accounting."],
+                            Actions = ["Inspect the complete source declaration, conditions and consumers; implement the necessary target contract and matching evaluated ownership.", "Record target-owned-replacement with the target path/kind and rationale; review behavioral preservation separately from deterministic accounting."],
+                            Risks = ["A replacement item is not proof that all source conditions, resources or runtime consumers are preserved."]
+                        },
+                        new()
+                        {
+                            Id = TargetNotRequiredStrategy,
+                            Summary = "Record a constrained target-platform exclusion only with source-contract evidence.",
+                            Preconditions = ["Authoritative platform evidence proves the source item is not applicable; required application behavior is not being omitted."],
+                            Actions = [$"Use target-not-required with --reason-code {TargetPlatformNotApplicableReason} and an evidence-backed rationale; do not supply target path/kind/evidence-file for this disposition."],
+                            Risks = ["Accepting a mechanical exclusion does not validate behavioral parity."]
+                        },
+                        new()
+                        {
+                            Id = IntentionallyNotMigratedStrategy,
+                            Summary = "Record an unresolved intentional omission without pretending accounting is complete.",
+                            Preconditions = ["An omission needs to be recorded for review, not accepted as a completed migration."],
+                            Actions = ["Record intentionally-not-migrated with the actual rationale and preserve the outstanding implementation/review obligation."],
+                            Risks = ["This strategy remains review-required and does not close UWMIG012."]
+                        }
+                    ],
+                    ForbiddenShortcuts = ["Do not edit source evidence, remove source declarations, invent target coverage or choose exclusions solely to obtain a clean report.", "Do not treat every implicit PRIResource as sdk-default-item or add duplicate Includes without checking evaluated ownership."],
+                    CompletionConditions = ["Every currently unresolved declaration has a valid accounted decision or remains explicitly unfinished.", "Refresh with uwp verify after item changes; inspect actual decision errors instead of retrying another label without repairing the defining ownership."]
+                }
             };
+        }
 
         private static MigrationTodo CreateTargetProjectGraphTodo(
             MigrationTargetProjectGraphVerification targetProjectGraph) => new()
@@ -919,7 +1053,51 @@ public static partial class MechanicalMigration
                 {
                     Path = path
                 })
-                .ToList()
+                .ToList(),
+                Guidance = new()
+                {
+                    ReasonCode = "target-project-graph-requires-contained-ownership",
+                    Facts = targetProjectGraph.Issues.Select((issue, index) => new MigrationGuidanceFact
+                    {
+                        Id = $"target-project-issue:{index}",
+                        Summary = $"{issue.Kind} ({issue.Severity}): entry='{issue.EntryProject}'; nested='{issue.NestedProject ?? "<none>"}'; "
+                            + $"directory='{issue.NestedDirectory ?? "<none>"}'; kinds=[{string.Join(", ", issue.ItemKinds)}]; "
+                            + $"sample paths=[{string.Join(", ", issue.SamplePaths)}]; generated paths=[{string.Join(", ", issue.GeneratedPaths)}]. "
+                            + $"{issue.Reason} Required resolution: {issue.RequiredResolution} Samples are not an exhaustive ownership inventory.",
+                        Locations = new[] { issue.EntryProject, issue.NestedProject }.OfType<string>()
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .Select(path => new MigrationLocation { Path = path }).ToList()
+                    }).ToList(),
+                    CandidateStrategies =
+                    [
+                        new()
+                        {
+                            Id = "restore-evaluated-project-graph",
+                            Summary = "Restore trustworthy project evaluation before inferring ownership.",
+                            Preconditions = ["A target-project-graph-incomplete issue reports failed evaluation, missing projects or uninspectable paths."],
+                            Actions = ["Read the actual issue and evaluation error; repair required SDK/import/project/path prerequisites, then rerun uwp verify.", "Treat failed evaluation as unknown ownership, not evidence that the project has no items."],
+                            Risks = ["Adding broad exclusions based on incomplete evaluation can silently remove required source."]
+                        },
+                        new()
+                        {
+                            Id = "separate-nested-project-ownership",
+                            Summary = "Remove accidental entry-project ownership while retaining the nested library's intended items.",
+                            Preconditions = ["Evaluated Compile/Page/ApplicationDefinition ownership shows the entry SDK unintentionally including nested project files or generated output."],
+                            Actions = ["Inspect the cited entry and nested projects and all affected item kinds; move the nested project outside the entry default-item root or add active scoped removals/exclusions.", "Keep contained target-relative ProjectReferences and intentional linked-source/non-compilation sharing; rerun uwp verify and build the integrated graph."],
+                            Risks = ["An inactive Remove or an overly broad exclusion can leave the collision or discard legitimate shared source; generated bin/obj files must not become application inputs."]
+                        },
+                        new()
+                        {
+                            Id = "contain-external-target-items",
+                            Summary = "Bring required externally owned files or projects into the migration target.",
+                            Preconditions = ["A target-external-file-items issue identifies missing, outside-root or unsafe target file/ProjectReference ownership."],
+                            Actions = ["Use the issue's item kinds and sample identities to locate the actual defining project; inspect the full evaluated set, not just samples.", "Copy required source under the target with the intended bytes/metadata and update target-relative declarations/references; do not copy ordinary restored package internals into application source."],
+                            Risks = ["A path edit alone can leave a source-checkout dependency, missing project or changed linked-item contract."]
+                        }
+                    ],
+                    ForbiddenShortcuts = ["Do not delete nested projects, suppress graph checks or globally exclude required source to make the graph pass.", "Do not treat external sample paths as trusted target-owned evidence files or failed evaluation as proof of absence."],
+                    CompletionConditions = ["Current uwp verify reports a passed or not-required target project graph with contained intended ownership.", "The integrated target build preserves required nested-project behavior; graph containment alone does not establish runtime parity."]
+                }
             };
 
         private static MigrationTodo CreateNullTemplateSelectorTodo(

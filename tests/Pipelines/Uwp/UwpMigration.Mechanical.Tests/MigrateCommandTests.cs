@@ -1087,6 +1087,18 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         Assert.AreEqual(18, locations[4].GetProperty("line").GetInt32());
         Assert.IsTrue(locations.All(location =>
             location.GetProperty("path").GetString() == "Styles.xaml"));
+        var facts = todo.GetProperty("guidance").GetProperty("facts").EnumerateArray()
+            .Where(fact => fact.GetProperty("id").GetString()!.StartsWith("items-panel:", StringComparison.Ordinal))
+            .ToList();
+        Assert.HasCount(5, facts);
+        var unsupported = facts.Single(fact => fact.GetProperty("locations")[0].GetProperty("line").GetInt32() == 6);
+        StringAssert.Contains(unsupported.GetProperty("summary").GetString(), "VirtualizationMode=Recycling");
+        StringAssert.Contains(unsupported.GetProperty("summary").GetString(), "UnsupportedAttribute");
+        var custom = facts.Single(fact => fact.GetProperty("locations")[0].GetProperty("line").GetInt32() == 18);
+        StringAssert.Contains(custom.GetProperty("summary").GetString(), "using:UnsafeItemsPanelApp");
+        Assert.AreEqual("provisional-detection", custom.GetProperty("authority").GetString());
+        Assert.IsTrue(todo.GetProperty("guidance").GetProperty("candidateStrategies").EnumerateArray()
+            .Any(strategy => strategy.GetProperty("preconditions").ToString().Contains("application-owned", StringComparison.Ordinal)));
     }
 
     [TestMethod]
@@ -1146,8 +1158,15 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         var migrated = await ReadAsync(target, "PageResources.xaml");
         StringAssert.Contains(migrated, "<VirtualizingStackPanel />");
         using var report = await ReadReportAsync(target);
-        Assert.IsTrue(report.RootElement.GetProperty("todos").EnumerateArray()
-            .Any(todo => todo.GetProperty("category").GetString() == "xaml-items-panel"));
+        var todo = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("category").GetString() == "xaml-items-panel");
+        var styleFact = todo.GetProperty("guidance").GetProperty("facts").EnumerateArray()
+            .Single(fact => fact.GetProperty("id").GetString() == "implicit-items-panel-style");
+        Assert.AreEqual("Styles.xaml", styleFact.GetProperty("locations")[0].GetProperty("path").GetString());
+        var panelFact = todo.GetProperty("guidance").GetProperty("facts").EnumerateArray()
+            .Single(fact => fact.GetProperty("id").GetString()!.StartsWith("items-panel:", StringComparison.Ordinal));
+        StringAssert.Contains(panelFact.GetProperty("summary").GetString(), "implicit-style");
+        StringAssert.Contains(panelFact.GetProperty("summary").GetString(), "LegacyItemsPanel");
     }
 
     [TestMethod]

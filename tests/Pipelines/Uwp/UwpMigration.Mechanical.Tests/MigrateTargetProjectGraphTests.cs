@@ -158,6 +158,13 @@ public class MigrateTargetProjectGraphTests : MigrateCommandTestBase
                 .GetProperty("status")
                 .GetString());
         Assert.HasCount(2, FakeMsBuildEvaluator.EvaluatedProjects);
+        var fact = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG013")
+            .GetProperty("guidance").GetProperty("facts").EnumerateArray().Single();
+        StringAssert.Contains(fact.GetProperty("summary").GetString(), "Nested/Nested.csproj");
+        StringAssert.Contains(fact.GetProperty("summary").GetString(), "Nested/Nested.cs");
+        Assert.IsTrue(fact.GetProperty("locations").EnumerateArray().Any(location =>
+            location.GetProperty("path").GetString() == "Nested/Nested.csproj"));
     }
 
     [TestMethod]
@@ -301,6 +308,36 @@ public class MigrateTargetProjectGraphTests : MigrateCommandTestBase
         StringAssert.Contains(
             issue.GetProperty("reason").GetString(),
             "malformed item JSON");
+        var guidance = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG013").GetProperty("guidance");
+        StringAssert.Contains(guidance.GetProperty("facts").ToString(), "malformed item JSON");
+        Assert.IsTrue(guidance.GetProperty("facts").EnumerateArray()
+            .SelectMany(fact => fact.GetProperty("locations").EnumerateArray())
+            .All(location => File.Exists(Path.Combine(target.FullName, location.GetProperty("path").GetString()!))));
+    }
+
+    [TestMethod]
+    public async Task Verify_ExternalOwnershipGuidanceCitesTheProjectNotAnExternalEvidenceFile()
+    {
+        var (target, _) = await CreateMigrationAsync("GuidedExternalGraph");
+        var external = _tempDirectory.CreateSubdirectory("ExternalGraphData");
+        var externalFile = Path.Combine(external.FullName, "Shared.json");
+        await File.WriteAllTextAsync(externalFile, "{}", TestContext.CancellationToken);
+        FakeMsBuildEvaluator.Handler = (project, _) =>
+            Task.FromResult(Evaluation(project, ("Content", externalFile)));
+
+        var (exit, output) = await VerifyAsync(target);
+
+        Assert.AreEqual(1, exit, output);
+        using var report = await ReadReportAsync(target);
+        var guidance = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG013").GetProperty("guidance");
+        var fact = guidance.GetProperty("facts").EnumerateArray().Single();
+        StringAssert.Contains(fact.GetProperty("summary").GetString(), "target-external-file-items");
+        StringAssert.Contains(fact.GetProperty("summary").GetString(), "Shared.json");
+        Assert.AreEqual("GuidedExternalGraphApp.csproj", fact.GetProperty("locations")[0].GetProperty("path").GetString());
+        Assert.IsTrue(guidance.GetProperty("candidateStrategies").EnumerateArray().Any(strategy =>
+            strategy.GetProperty("preconditions").ToString().Contains("target-external-file-items", StringComparison.Ordinal)));
     }
 
     [TestMethod]

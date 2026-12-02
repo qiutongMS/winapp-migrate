@@ -43,9 +43,12 @@ public static partial class MechanicalMigration
         {
             var changedFiles = 0;
             var residualLocations = new List<MigrationLocation>();
-            var hasGlobalImplicitPanelStyle = EnumerateFiles(targetRoot)
+            var facts = new List<MigrationGuidanceFact>();
+            var implicitStyleFiles = EnumerateFiles(targetRoot)
                 .Where(path => path.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase))
-                .Any(ContainsImplicitVirtualizingStackPanelStyle);
+                .Where(ContainsImplicitVirtualizingStackPanelStyle)
+                .Select(path => new MigrationLocation { Path = NormalizePath(Path.GetRelativePath(targetRoot, path)) })
+                .ToList();
 
             foreach (var file in EnumerateFiles(targetRoot).Where(path =>
                 path.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase)))
@@ -60,11 +63,12 @@ public static partial class MechanicalMigration
                 {
                     if (ContainsAsciiBytes(file, "VirtualizingStackPanel"))
                     {
-                        residualLocations.Add(new MigrationLocation
+                        Console.Out.WriteLine($"[WARN] Items-panel review: {relativePath}: source text could not be decoded.");
+                        Review(new MigrationLocation
                         {
                             Path = relativePath,
                             Line = 1
-                        });
+                        }, "unreadable-xaml: panel-like bytes were found but namespace, attributes and consumers could not be inspected.");
                     }
                     continue;
                 }
@@ -83,34 +87,32 @@ public static partial class MechanicalMigration
                         original,
                         LoadOptions.PreserveWhitespace | LoadOptions.SetLineInfo);
                 }
-                catch (XmlException)
+                catch (XmlException exception)
                 {
-                    residualLocations.AddRange(tokens
-                        .Where(token => string.Equals(
-                            token.LocalName,
-                            "VirtualizingStackPanel",
-                            StringComparison.Ordinal))
-                        .Select(token => new MigrationLocation
+                    Console.Out.WriteLine($"[WARN] Items-panel review: {relativePath}: {exception.Message}");
+                    foreach (var token in tokens.Where(token => token.LocalName == "VirtualizingStackPanel"))
+                    {
+                        Review(new MigrationLocation
                         {
                             Path = relativePath,
                             Line = GetLineNumber(original, token.NameStart)
-                        }));
+                        }, "unparsed-xaml: repair the markup before inferring the panel's namespace, attributes or owning control.");
+                    }
                     continue;
                 }
 
                 var elements = document.Root?.DescendantsAndSelf().ToList() ?? [];
                 if (elements.Count != tokens.Count)
                 {
-                    residualLocations.AddRange(tokens
-                        .Where(token => string.Equals(
-                            token.LocalName,
-                            "VirtualizingStackPanel",
-                            StringComparison.Ordinal))
-                        .Select(token => new MigrationLocation
+                    Console.Out.WriteLine($"[WARN] Items-panel review: {relativePath}: XML and token locations could not be correlated.");
+                    foreach (var token in tokens.Where(token => token.LocalName == "VirtualizingStackPanel"))
+                    {
+                        Review(new MigrationLocation
                         {
                             Path = relativePath,
                             Line = GetLineNumber(original, token.NameStart)
-                        }));
+                        }, "unmatched-xaml-tokens: element identity and context require manual inspection.");
+                    }
                     continue;
                 }
 
@@ -126,13 +128,16 @@ public static partial class MechanicalMigration
                         continue;
                     }
 
-                    if (!CanRewriteVirtualizingStackPanel(element, hasGlobalImplicitPanelStyle))
+                    var reasons = ItemsPanelReviewReasons(element, implicitStyleFiles.Count > 0);
+                    if (reasons.Count > 0)
                     {
-                        residualLocations.Add(new MigrationLocation
+                        Review(new MigrationLocation
                         {
                             Path = relativePath,
                             Line = ((IXmlLineInfo)element).LineNumber
-                        });
+                        }, $"Element '{element.Name}', parent '{element.Parent?.Name}', template key "
+                            + $"'{(string?)element.Parent?.Attribute(XName.Get("Key", XamlLanguageNamespace)) ?? "<none>"}': "
+                            + string.Join("; ", reasons));
                         continue;
                     }
 
@@ -165,30 +170,55 @@ public static partial class MechanicalMigration
 
             if (residualLocations.Count > 0)
             {
-                report.Todos.Add(CreateXamlItemsPanelTodo(residualLocations));
+                if (implicitStyleFiles.Count > 0)
+                {
+                    facts.Add(new()
+                    {
+                        Id = "implicit-items-panel-style",
+                        Authority = "provisional-detection",
+                        Summary = "These XAML files contain an implicit VirtualizingStackPanel Style target spelling. Effective resource scope, platform type identity and runtime consumption have not been proven; inspect them before retargeting a panel.",
+                        Locations = implicitStyleFiles
+                    });
+                }
+                report.Todos.Add(CreateXamlItemsPanelTodo(residualLocations, facts));
             }
 
             Console.Out.WriteLine(
                 $"    Replaced safe VirtualizingStackPanel elements in {changedFiles} .xaml file(s); " +
                 $"{residualLocations.Count} occurrence(s) require review");
             return changedFiles;
+
+            void Review(MigrationLocation location, string reason)
+            {
+                residualLocations.Add(location);
+                facts.Add(new()
+                {
+                    Id = $"items-panel:{facts.Count}",
+                    Authority = "provisional-detection",
+                    Summary = reason.Length > 1200 ? reason[..1200] + " ... [truncated]" : reason,
+                    Locations = [location]
+                });
+            }
         }
 
-        private static bool CanRewriteVirtualizingStackPanel(
+        private static List<string> ItemsPanelReviewReasons(
             XElement element,
             bool hasImplicitPanelStyle)
         {
+            var reasons = new List<string>();
             var parent = element.Parent;
-            if (hasImplicitPanelStyle
-                || !IsKnownXamlControlsNamespace(element.Name.NamespaceName)
-                || parent is null
+            if (hasImplicitPanelStyle)
+                reasons.Add("implicit-style: a legacy panel style exists in the target XAML; its effective scope requires review");
+            if (!IsKnownXamlControlsNamespace(element.Name.NamespaceName))
+                reasons.Add($"unconfirmed-panel-type: namespace '{element.Name.NamespaceName}' may be application-owned");
+            if (parent is null
                 || !IsKnownXamlControlsNamespace(parent.Name.NamespaceName)
-                || !string.Equals(parent.Name.LocalName, "ItemsPanelTemplate", StringComparison.Ordinal)
-                || parent.Elements().Count() != 1
-                || element.Elements().Any())
-            {
-                return false;
-            }
+                || !string.Equals(parent.Name.LocalName, "ItemsPanelTemplate", StringComparison.Ordinal))
+                reasons.Add("unsupported-parent: the element is not a proven platform ItemsPanelTemplate child");
+            if (parent is not null && parent.Elements().Count() != 1)
+                reasons.Add("multiple-template-children: the panel is not the template's sole child");
+            if (element.Elements().Any())
+                reasons.Add("nonempty-panel: child content requires an explicit layout decision");
 
             foreach (var attribute in element.Attributes())
             {
@@ -215,10 +245,10 @@ public static partial class MechanicalMigration
                     continue;
                 }
 
-                return false;
+                reasons.Add($"unsupported-attribute: {attribute.Name}={attribute.Value}");
             }
 
-            return true;
+            return reasons;
         }
 
         private static bool HasImplicitVirtualizingStackPanelStyle(XDocument document) =>
