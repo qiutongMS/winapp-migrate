@@ -2,6 +2,8 @@
 // Licensed under the MIT License.
 
 using System.Xml.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using UwpMigration.Contracts;
 
 namespace UwpMigration.Mechanical;
@@ -82,10 +84,13 @@ public static partial class MechanicalMigration
 
         private static void RefreshUnresolvedApiIdentityTodo(string root, MigrationReport report)
         {
+            const int maxUseHints = 32;
             var previous = report.Todos.FirstOrDefault(todo => todo.Id == "UWMIG023");
             report.Todos.RemoveAll(todo => todo.Id == "UWMIG023");
             var roots = ReadCSharpRoots(root);
             var locations = new List<MigrationLocation>();
+            var facts = new List<MigrationGuidanceFact>();
+            var contexts = new Dictionary<(string File, int TypeStart), string>();
             foreach (var (file, syntax) in roots)
                 foreach (var access in syntax.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax>()
                     .Where(access => access.Name.Identifier.ValueText is "Current" or "GetForCurrentView"
@@ -97,11 +102,151 @@ public static partial class MechanicalMigration
                         || roots.Values.Any(candidate => candidate.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax>()
                             .Any(type => type.Identifier.ValueText == name)))
                         continue;
-                    locations.Add(new() { Path = NormalizePath(Path.GetRelativePath(root, file)), Line = 1 + syntax.ToFullString().AsSpan(0, access.SpanStart).Count('\n') });
+                    var location = new MigrationLocation { Path = NormalizePath(Path.GetRelativePath(root, file)), Line = 1 + syntax.ToFullString().AsSpan(0, access.SpanStart).Count('\n') };
+                    locations.Add(location);
+                    if (locations.Count > maxUseHints)
+                        continue;
+                    var owner = access.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
+                    var key = (file, owner?.SpanStart ?? -1);
+                    if (!contexts.TryGetValue(key, out var contextId))
+                    {
+                        contextId = $"api-identity-context:{contexts.Count}";
+                        contexts.Add(key, contextId);
+                        facts.Add(CreateApiIdentityContextFact(access, owner, roots.Values.ToArray(), location.Path, contextId));
+                    }
+                    facts.Add(CreateApiIdentityUseFact(access, owner, location, contextId, locations.Count - 1));
                 }
             if (locations.Count == 0)
                 return;
-            report.Todos.Add(CreateUnresolvedApiIdentityTodo(locations, previous?.Status));
+            facts.Add(new()
+            {
+                Id = "api-identity-scope",
+                Authority = "provisional-detection",
+                Summary = $"Current target syntax hints cover {Math.Min(locations.Count, maxUseHints)} of {locations.Count} unresolved sites."
+                    + " All detected locations remain listed; omitted sites still require inspection."
+                    + " Context samples the enclosing declaration and applicable using directives; local hints show at most six same-block direct-result member uses before a syntactically visible reassignment."
+                    + " Excerpts are truncated where marked. Nested functions, indirect aliases, other partial declarations and interprocedural flows are not followed."
+                    + " Global using directives may be declared in another target file; imports, aliases, hiding/inherited members and referenced dependencies still require resolution."
+                    + " Missing hints do not prove absence of consumers; names and proximity do not select an owning window."
+                    + " This is not a binding proof, original-source identity proof, evaluated project-membership check, owner selection or runtime verification."
+            });
+            report.Todos.Add(CreateUnresolvedApiIdentityTodo(locations, facts, previous?.Status));
+        }
+
+        private static MigrationGuidanceFact CreateApiIdentityContextFact(
+            MemberAccessExpressionSyntax access, TypeDeclarationSyntax? owner,
+            IReadOnlyList<CompilationUnitSyntax> roots, string path, string id)
+        {
+            var imports = CSharpPlatformIdentity.ApplicableUsings(access, roots)
+                .OrderByDescending(item => item.Alias is not null)
+                .ThenByDescending(item => item.GlobalKeyword.RawKind != 0)
+                .ThenByDescending(item => item.Name is { } name && KnownCurrentViewTypes.Any(type =>
+                    type[..type.LastIndexOf('.')] == name.ToString().Replace("global::", "", StringComparison.Ordinal)))
+                .ThenBy(item => item.Name?.ToString().StartsWith("System", StringComparison.Ordinal) == true)
+                .Select(item => item.ToString()).Distinct(StringComparer.Ordinal);
+            var declarations = owner?.Members.SelectMany(member => member switch
+            {
+                FieldDeclarationSyntax field => field.Declaration.Variables
+                    .Where(variable => WindowSpelledType(field.Declaration.Type) || variable.Identifier.ValueText == "Window")
+                    .Select(variable => $"{field.Declaration.Type} {variable.Identifier.ValueText}"),
+                PropertyDeclarationSyntax property when WindowSpelledType(property.Type) || property.Identifier.ValueText == "Window"
+                    => [$"{property.Type} {property.Identifier.ValueText}"],
+                _ => Enumerable.Empty<string>()
+            }) ?? [];
+            return new()
+            {
+                Id = id,
+                Authority = "provisional-detection",
+                Summary = $"Current target enclosing type '{DependencyExcerpt(owner is null ? "<top-level>" : CSharpPlatformIdentity.QualifiedTypeName(owner), 160)}':"
+                    + $" applicable using directives [{DependencyExcerpt(string.Join(" ", imports), 600)}];"
+                    + $" declared bases [{DependencyExcerpt(owner?.BaseList?.ToString() ?? "<none>", 160)}];"
+                    + $" Window-spelled declarations [{DependencyExcerpt(string.Join("; ", declarations), 240)}] are not owner proof.",
+                Locations = [new() { Path = path, Line = (owner?.GetLocation() ?? access.GetLocation()).GetLineSpan().StartLinePosition.Line + 1 }]
+            };
+
+            static bool WindowSpelledType(TypeSyntax type) =>
+                type.ToString().TrimEnd('?').Split('.')[^1] is "Window" or "AppWindow" or "XamlRoot";
+        }
+
+        private static MigrationGuidanceFact CreateApiIdentityUseFact(
+            MemberAccessExpressionSyntax access, TypeDeclarationSyntax? owner,
+            MigrationLocation location, string contextId, int index)
+        {
+            var member = access.Ancestors().FirstOrDefault(node =>
+                node is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax or BasePropertyDeclarationSyntax);
+            var memberName = member switch
+            {
+                MethodDeclarationSyntax method => method.Identifier.ValueText,
+                ConstructorDeclarationSyntax constructor => constructor.Identifier.ValueText,
+                LocalFunctionStatementSyntax function => function.Identifier.ValueText,
+                PropertyDeclarationSyntax property => property.Identifier.ValueText,
+                IndexerDeclarationSyntax => "this[]",
+                _ => "<initializer or top-level>"
+            };
+            var parameters = member switch
+            {
+                BaseMethodDeclarationSyntax method => method.ParameterList.ToString(),
+                LocalFunctionStatementSyntax function => function.ParameterList.ToString(),
+                IndexerDeclarationSyntax indexer => indexer.ParameterList.ToString(),
+                _ => "<none>"
+            };
+            var operation = ApiIdentityOperation(access);
+            var uses = ApiIdentityLocalUses(operation);
+            var useText = string.Join("; ", uses.Take(6).Select(use => ApiIdentityOperationText(ApiIdentityOperation(use))));
+            if (uses.Count > 6)
+                useText += "; ... [truncated]";
+            return new()
+            {
+                Id = $"api-identity-use:{index}",
+                Authority = "provisional-detection",
+                Summary = $"Current target '{DependencyExcerpt(access.ToString(), 100)}' in"
+                    + $" '{DependencyExcerpt(owner is null ? "<top-level>" : CSharpPlatformIdentity.QualifiedTypeName(owner), 160)}.{DependencyExcerpt(memberName, 100)}'"
+                    + (parameters is "()" or "<none>" ? "" : $" parameters {DependencyExcerpt(parameters, 180)}")
+                    + $"; operation [{DependencyExcerpt(ApiIdentityOperationText(operation), 240)}]"
+                    + (uses.Count == 0 ? "" : $"; direct-result local member uses [{DependencyExcerpt(useText, 320)}]")
+                    + $"; context={contextId}.",
+                Locations = new[] { location }.Concat(uses.Take(6).Select(use => new MigrationLocation
+                {
+                    Path = location.Path,
+                    Line = use.GetLocation().GetLineSpan().StartLinePosition.Line + 1
+                })).DistinctBy(item => item.Line).ToList()
+            };
+        }
+
+        private static SyntaxNode ApiIdentityOperation(SyntaxNode node)
+        {
+            while (node.Parent is MemberAccessExpressionSyntax member && member.Expression == node
+                || node.Parent is InvocationExpressionSyntax invocation && invocation.Expression == node
+                || node.Parent is ElementAccessExpressionSyntax element && element.Expression == node
+                || node.Parent is ConditionalAccessExpressionSyntax conditional && conditional.Expression == node
+                || node.Parent is ParenthesizedExpressionSyntax parentheses && parentheses.Expression == node)
+                node = node.Parent;
+            return node;
+        }
+
+        private static string ApiIdentityOperationText(SyntaxNode operation) =>
+            operation.Parent switch
+            {
+                AssignmentExpressionSyntax assignment when assignment.Left == operation => assignment.ToString(),
+                ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax invocation } => invocation.ToString(),
+                _ => operation.ToString()
+            };
+
+        private static List<MemberAccessExpressionSyntax> ApiIdentityLocalUses(SyntaxNode operation)
+        {
+            if (operation.Parent is not EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax variable }
+                || variable.Parent?.Parent is not LocalDeclarationStatementSyntax { Parent: BlockSyntax block })
+                return [];
+            var nodes = block.DescendantNodes(node => node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))
+                .Where(node => node.SpanStart > variable.Span.End).ToList();
+            var nextAssignment = nodes.OfType<AssignmentExpressionSyntax>()
+                .Where(assignment => assignment.Left is IdentifierNameSyntax name && name.Identifier.ValueText == variable.Identifier.ValueText)
+                .Select(assignment => assignment.SpanStart).DefaultIfEmpty(int.MaxValue).Min();
+            return nodes.OfType<MemberAccessExpressionSyntax>()
+                .Where(use => use.SpanStart < nextAssignment
+                    && use.Expression is IdentifierNameSyntax name && name.Identifier.ValueText == variable.Identifier.ValueText
+                    && use.Ancestors().OfType<BlockSyntax>().FirstOrDefault() == block)
+                .Take(7).ToList();
         }
     }
 }

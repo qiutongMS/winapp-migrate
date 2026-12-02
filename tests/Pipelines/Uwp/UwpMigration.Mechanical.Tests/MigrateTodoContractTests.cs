@@ -83,6 +83,170 @@ public partial class MigrateCommandTests
     }
 
     [TestMethod]
+    public async Task Migrate_ApiIdentityGuidanceCitesScopedConsumersAndUnprovenOwners()
+    {
+        var source = await CreateUwpSourceAsync("ApiIdentityApp");
+        await WriteAsync(source, "Imports.cs", "global using Missing.Dependency;");
+        await WriteAsync(source, "Capture.cs", """
+            using Windows.UI.Xaml;
+            using Windows.Graphics.Display;
+            namespace Example;
+            class Capture
+            {
+                Window _left;
+                Window _right;
+                void Screenshot(Window owner)
+                {
+                    var displayInfo = DisplayInformation.GetForCurrentView();
+                    var scale = displayInfo.RawPixelsPerViewPixel;
+                    System.Action callback = () => Use(displayInfo.DoNotAssociateInLambda);
+                    void Nested() { Use(displayInfo.DoNotAssociateInLocalFunction); }
+                    { Use(displayInfo.DoNotAssociateInNestedBlock); }
+                    displayInfo = NextDisplay();
+                    var unrelated = displayInfo.DoNotAssociateAfterAssignment;
+                    var content = Window.Current.Content;
+                    Window.Current.Activate();
+                }
+                void Other()
+                {
+                    dynamic displayInfo = null;
+                    var unrelated = displayInfo.DoNotAssociateAcrossMethods;
+                }
+            }
+            """);
+        var (target, exit, output) = await MigrateAsync(source, "api-identity-output", "ApiIdentityApp");
+        Assert.AreEqual(0, exit, output);
+        using var report = await ReadReportAsync(target);
+        var todo = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetString() == "UWMIG023");
+        Assert.AreEqual("pending", todo.GetProperty("status").GetString());
+        Assert.AreEqual(3, todo.GetProperty("locations").GetArrayLength());
+        var guidance = todo.GetProperty("guidance");
+        var facts = guidance.GetProperty("facts").EnumerateArray().ToArray();
+        Assert.IsTrue(facts.All(fact => fact.GetProperty("authority").GetString() == "provisional-detection"));
+        var context = facts.Single(fact => fact.GetProperty("id").GetString()!.StartsWith("api-identity-context:", StringComparison.Ordinal));
+        var contextText = context.GetProperty("summary").GetString()!;
+        StringAssert.Contains(contextText, "global using Missing.Dependency;");
+        StringAssert.Contains(contextText, "Window _left");
+        StringAssert.Contains(contextText, "Window _right");
+        StringAssert.Contains(contextText, "not owner proof");
+        var uses = facts.Where(fact => fact.GetProperty("id").GetString()!.StartsWith("api-identity-use:", StringComparison.Ordinal)).ToArray();
+        Assert.AreEqual(3, uses.Length);
+        var display = uses.Single(fact => fact.GetProperty("summary").GetString()!.Contains("DisplayInformation.GetForCurrentView", StringComparison.Ordinal));
+        var displayText = display.GetProperty("summary").GetString()!;
+        StringAssert.Contains(displayText, "Example.Capture.Screenshot");
+        StringAssert.Contains(displayText, "Window owner");
+        StringAssert.Contains(displayText, "displayInfo.RawPixelsPerViewPixel");
+        Assert.IsFalse(displayText.Contains("DoNotAssociate", StringComparison.Ordinal));
+        var lines = (await ReadAsync(target, "Capture.cs")).Split('\n');
+        foreach (var fact in uses)
+        {
+            var location = fact.GetProperty("locations")[0];
+            Assert.AreEqual("Capture.cs", location.GetProperty("path").GetString());
+            Assert.IsTrue(lines[location.GetProperty("line").GetInt32() - 1].Contains(".Current", StringComparison.Ordinal)
+                || lines[location.GetProperty("line").GetInt32() - 1].Contains(".GetForCurrentView", StringComparison.Ordinal));
+        }
+        var actions = string.Join(" ", guidance.GetProperty("candidateStrategies").EnumerateArray()
+            .SelectMany(strategy => strategy.GetProperty("actions").EnumerateArray()).Select(action => action.GetString()));
+        foreach (var existing in new[] { "UWMIG004", "UWMIG007", "UWMIG009", "UWMIG015", "UWMIG017" })
+            StringAssert.Contains(actions, existing);
+        StringAssert.Contains(actions, "DataRequested");
+        StringAssert.Contains(actions, "title-bar");
+    }
+
+    [TestMethod]
+    [DataRow("using Microsoft.UI.Xaml; class C { object M() => Window.Current; }", false, true, "")]
+    [DataRow("using W = Microsoft.UI.Xaml.Window; class C { object M() => W.Current; }", false, true, "")]
+    [DataRow("using Window = Business.Session; class C { object M() => Window.Current; }", true, false, "Window = Business.Session")]
+    [DataRow("namespace Business; class Window { public static object Current => null; } class C { object M() => Window.Current; }", false, false, "")]
+    [DataRow("using Missing.Dependency; using Microsoft.UI.Xaml; class C { object M(dynamic Window) => Window.Current; }", true, false, "dynamic Window")]
+    [DataRow("using Missing.Dependency; using Microsoft.UI.Xaml; class C : ExternalBase { object M() => Window.Current; }", true, false, "ExternalBase")]
+    public async Task Migrate_ApiIdentityGuidancePreservesPlatformAndBusinessBoundaries(
+        string code, bool unresolved, bool incompatible, string context)
+    {
+        var source = await CreateUwpSourceAsync("ApiIdentityBoundaryApp");
+        await WriteAsync(source, "Consumer.cs", code);
+        var (target, exit, output) = await MigrateAsync(source, "api-identity-boundary-output", "ApiIdentityBoundaryApp");
+        Assert.AreEqual(0, exit, output);
+        using var report = await ReadReportAsync(target);
+        var todos = report.RootElement.GetProperty("todos").EnumerateArray().ToArray();
+        Assert.AreEqual(incompatible, todos.Any(todo => todo.GetProperty("id").GetString() == "UWMIG017"));
+        Assert.AreEqual(unresolved, todos.Any(todo => todo.GetProperty("id").GetString() == "UWMIG023"));
+        if (unresolved)
+        {
+            var todo = todos.Single(todo => todo.GetProperty("id").GetString() == "UWMIG023");
+            Assert.AreEqual("pending", todo.GetProperty("status").GetString());
+            var summaries = string.Join(" ", todo.GetProperty("guidance").GetProperty("facts").EnumerateArray()
+                .Select(fact => fact.GetProperty("summary").GetString()));
+            StringAssert.Contains(summaries, context);
+            StringAssert.Contains(summaries, "not a binding proof");
+        }
+    }
+
+    [TestMethod]
+    public async Task Verify_ApiIdentityGuidanceRefreshesCurrentFactsWithoutClosingUncertainty()
+    {
+        var source = await CreateUwpSourceAsync("ApiIdentityRefreshApp");
+        await WriteAsync(source, "Consumer.cs", """
+            using Missing.Original;
+            using Microsoft.UI.Xaml;
+            class C { object M() => Window.Current.Content; }
+            """);
+        var (target, exit, output) = await MigrateAsync(source, "api-identity-refresh-output", "ApiIdentityRefreshApp");
+        Assert.AreEqual(0, exit, output);
+        await WriteAsync(target, "Consumer.cs", """
+            using Missing.Current;
+            using Microsoft.UI.Xaml;
+
+            class C { object M() => Window.Current.Bounds; }
+            """);
+
+        var (verified, diagnostic) = await InvokeVerifyAsync(target);
+
+        Assert.AreEqual(0, verified, diagnostic);
+        using (var report = await ReadReportAsync(target))
+        {
+            var todo = report.RootElement.GetProperty("todos").EnumerateArray()
+                .Single(item => item.GetProperty("id").GetString() == "UWMIG023");
+            Assert.AreEqual("pending", todo.GetProperty("status").GetString());
+            Assert.AreEqual(4, todo.GetProperty("locations")[0].GetProperty("line").GetInt32());
+            var text = todo.GetProperty("guidance").GetProperty("facts").GetRawText();
+            StringAssert.Contains(text, "Missing.Current");
+            StringAssert.Contains(text, "Window.Current.Bounds");
+            Assert.IsFalse(text.Contains("Missing.Original", StringComparison.Ordinal));
+            Assert.IsFalse(text.Contains("Window.Current.Content", StringComparison.Ordinal));
+        }
+
+        await WriteAsync(target, "Consumer.cs", "class C { object M() => global::Microsoft.UI.Xaml.Window.Current; }");
+        var (qualified, qualifiedOutput) = await InvokeVerifyAsync(target);
+        Assert.AreEqual(1, qualified, qualifiedOutput);
+        using var qualifiedReport = await ReadReportAsync(target);
+        var qualifiedTodos = qualifiedReport.RootElement.GetProperty("todos").EnumerateArray().ToArray();
+        Assert.IsFalse(qualifiedTodos.Any(todo => todo.GetProperty("id").GetString() == "UWMIG023"));
+        Assert.IsTrue(qualifiedTodos.Any(todo => todo.GetProperty("id").GetString() == "UWMIG017"));
+    }
+
+    [TestMethod]
+    public async Task Migrate_ApiIdentityGuidanceBoundsHintsWithoutDroppingLocations()
+    {
+        var source = await CreateUwpSourceAsync("ApiIdentityBoundedApp");
+        await WriteAsync(source, "Consumer.cs",
+            "using Missing.Dependency; using Microsoft.UI.Xaml; class C { void M() {\n"
+            + string.Concat(Enumerable.Repeat("_ = Window.Current.Content;\n", 35)) + "} }");
+        var (target, exit, output) = await MigrateAsync(source, "api-identity-bounded-output", "ApiIdentityBoundedApp");
+        Assert.AreEqual(0, exit, output);
+        using var report = await ReadReportAsync(target);
+        var todo = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetString() == "UWMIG023");
+        Assert.AreEqual(35, todo.GetProperty("locations").GetArrayLength());
+        var facts = todo.GetProperty("guidance").GetProperty("facts").EnumerateArray().ToArray();
+        Assert.AreEqual(32, facts.Count(fact => fact.GetProperty("id").GetString()!.StartsWith("api-identity-use:", StringComparison.Ordinal)));
+        var scope = facts.Single(fact => fact.GetProperty("id").GetString() == "api-identity-scope");
+        StringAssert.Contains(scope.GetProperty("summary").GetString()!, "32 of 35");
+        StringAssert.Contains(scope.GetProperty("summary").GetString()!, "not a binding proof");
+    }
+
+    [TestMethod]
     [DataRow("Screen.xaml", "<Page><MediaElement /></Page>", "UWPC005")]
     [DataRow("Screen.xaml", "<Page><CaptureElement /></Page>", "UWPC005")]
     [DataRow("Target.csproj", "<Project><PropertyGroup><TargetPlatformIdentifier>UAP</TargetPlatformIdentifier></PropertyGroup></Project>", "UWPC006")]
@@ -260,13 +424,13 @@ public partial class MigrateCommandTests
         };
         if (field == "todoGraph")
             report[field] = new JsonObject
-        {
-            ["status"] = "valid",
-            ["workItems"] = new JsonArray(),
-            ["edges"] = new JsonArray(),
-            ["executionWaves"] = new JsonArray(),
-            ["issues"] = new JsonArray()
-        };
+            {
+                ["status"] = "valid",
+                ["workItems"] = new JsonArray(),
+                ["edges"] = new JsonArray(),
+                ["executionWaves"] = new JsonArray(),
+                ["issues"] = new JsonArray()
+            };
         await File.WriteAllTextAsync(
             reportPath,
             report.ToJsonString(new JsonSerializerOptions

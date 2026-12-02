@@ -1453,6 +1453,7 @@ public static partial class MechanicalMigration
 
         private static MigrationTodo CreateUnresolvedApiIdentityTodo(
             List<MigrationLocation> locations,
+            List<MigrationGuidanceFact> facts,
             string? previousStatus) => new()
             {
                 Id = "UWMIG023",
@@ -1465,8 +1466,55 @@ public static partial class MechanicalMigration
                 Guidance = new()
                 {
                     ReasonCode = "api-spelling-does-not-prove-platform-identity",
+                    Facts = facts,
                     Classification = ProvisionalClassification("The API spelling is unresolved, not a confirmed incompatible-platform finding.", "platform-current-view-contract", "application-owned-api"),
-                    ForbiddenShortcuts = ["Do not rewrite a business API or suppress a qualified platform finding solely because another class has the same short name."],
+                    CandidateStrategies =
+                    [
+                        new()
+                        {
+                            Id = "confirm-platform-binding-and-route-by-use",
+                            Summary = "Prove the source and target bindings, then choose the desktop contract from the observed consumer rather than the API spelling.",
+                            Preconditions = ["Receiver identity is established from actual declarations/references and the selected SDK/deployment profile, not solely these syntax hints."],
+                            Actions =
+                            [
+                                "Inspect each cited operation and direct-result consumer with its applicable imports, aliases, hiding/inherited members and referenced-project context. Compare original and target declarations; current target hints do not prove the original binding.",
+                                "For Content, Activate and navigation, connect the actual live window, activation payload, frame and back handling; reuse UWMIG004/UWMIG007 and relevant UWMIG017 guidance where present.",
+                                "For Bounds/Content used by rendering and DisplayInformation consumed for scale, share the same element/window and unit analysis with UWMIG007/UWMIG009. Preserve logical versus physical dimensions and rendering readiness; do not independently repeat that investigation for 023.",
+                                "For CoreWindow key-state reads or event subscriptions, reuse UWMIG015 where applicable; distinguish key-state queries from event routing and preserve modifiers, ordering and subscription lifetime.",
+                                "For title-bar members, establish the corresponding Window/AppWindow and the profile-specific title-bar contract and readiness; do not select a global window from proximity alone.",
+                                "For DataTransferManager, inspect the supported desktop sharing entry and the actual window association, DataRequested consumers, delayed data/deferrals and subscription lifetime. Other current-view APIs require their own consumer/profile analysis.",
+                                "Reference the same concrete findings across relevant existing TODOs; this is investigation reuse, not an instruction to create new TODOs, bypass a confirmed residual or declare behavior verified."
+                            ],
+                            Risks = ["A nearby Window-spelled field is only a candidate, not proof of the correct owner; a singleton replacement can mix windows or alter lifecycle and behavior."]
+                        },
+                        new()
+                        {
+                            Id = "retain-proven-application-owned-contract",
+                            Summary = "Keep an application-owned API when actual binding and consumer evidence show that no platform port is needed.",
+                            Preconditions = ["The binding resolves to the actual application/dependency declaration and its consumers, not merely an unrelated same-named class."],
+                            Actions = ["Record the relevant declaration, alias/value/inheritance context and unchanged consumer behavior. Keep unrelated qualified platform findings actionable."],
+                            Risks = ["A same-short-name declaration elsewhere does not establish this receiver's identity."]
+                        },
+                        new()
+                        {
+                            Id = "investigate-unresolved-binding",
+                            Summary = "Resolve missing dependency or scope information before choosing a rewrite.",
+                            Preconditions = ["The available syntax/dependency inventory cannot establish the receiver's source and target identities."],
+                            Actions = ["Inspect missing references, global/lexical aliases, partial/base members and the actual project/SDK profile. Hand off unresolved identity explicitly instead of treating compilation, a using directive or a business lookalike as proof."],
+                            Risks = ["Incomplete references or generated/conditional code can hide the actual binding; syntax hints are not a compiler semantic model."]
+                        }
+                    ],
+                    ForbiddenShortcuts =
+                    [
+                        "Do not rewrite a business API or suppress a qualified platform finding solely because another class has the same short name.",
+                        "Do not choose an owner solely from field names, lexical proximity or a global current-window singleton; preserve the actual window association.",
+                        "Do not treat current target syntax, a using directive or bookkeeping status as original binding or runtime verification."
+                    ],
+                    CompletionConditions =
+                    [
+                        "Each affected occurrence has an evidence-backed binding decision and the applicable source consumer contract is preserved, or uncertainty is explicitly handed off without a compatibility claim.",
+                        "Reuse overlapping window/display/keyboard investigation while preserving every affected operation and owner; reviewing 023 does not clear unrelated mechanical findings."
+                    ],
                     CompletionChecks = [new() { Id = "api-binding-review", Summary = "Actual original/target receiver bindings and required behavior have evidence-backed decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG023", Expected = "terminal-with-evidence" }]
                 }
             };
