@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
 // Licensed under the MIT License.
 
-using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace UwpMigration.Contracts;
@@ -9,7 +8,7 @@ namespace UwpMigration.Contracts;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed class MigrationReport
 {
-    public const string CurrentSchemaVersion = "1.7";
+    public const string CurrentSchemaVersion = "2.0";
 
     [JsonRequired, JsonPropertyName("schemaVersion")]
     public string SchemaVersion { get; set; } = CurrentSchemaVersion;
@@ -44,8 +43,6 @@ public sealed class MigrationReport
     [JsonPropertyName("mechanicalVerification")]
     public MigrationMechanicalVerification MechanicalVerification { get; set; } = new();
 
-    [JsonPropertyName("validation")]
-    public MigrationValidation Validation { get; set; } = new();
 }
 
 public sealed class MigrationActivationAnalysis
@@ -577,140 +574,6 @@ public sealed class MigrationProjectItemDecisionVerification
     public bool? ContentMatches { get; set; }
 }
 
-public sealed class MigrationValidation
-{
-    [JsonPropertyName("statePlan")]
-    public string StatePlan { get; set; } = ".migration-evidence/state-plan.json";
-
-    [JsonPropertyName("sourceBaseline")]
-    public MigrationValidationPhase SourceBaseline { get; set; } = new()
-    {
-        EvidenceRoot = ".migration-evidence/source"
-    };
-
-    [JsonPropertyName("targetReplay")]
-    public MigrationValidationPhase TargetReplay { get; set; } = new()
-    {
-        EvidenceRoot = ".migration-evidence/target"
-    };
-
-    [JsonPropertyName("parityStatus")]
-    public string ParityStatus { get; set; } = "unverified";
-
-    [JsonPropertyName("reason")]
-    public string Reason { get; set; } = "Behavioral validation has not been completed.";
-}
-
-public sealed class MigrationValidationPhase
-{
-    [JsonPropertyName("status")]
-    public string Status { get; set; } = "not-run";
-
-    [JsonPropertyName("evidenceRoot")]
-    public required string EvidenceRoot { get; set; }
-
-    [JsonPropertyName("states")]
-    public List<MigrationValidationState> States { get; set; } = [];
-
-    [JsonPropertyName("reason")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Reason { get; set; }
-}
-
-[JsonConverter(typeof(MigrationValidationStateJsonConverter))]
-public sealed class MigrationValidationState
-{
-    [JsonPropertyName("id")]
-    public required string Id { get; set; }
-
-    [JsonPropertyName("status")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Status { get; set; }
-
-    [JsonPropertyName("reason")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Reason { get; set; }
-}
-
-public sealed class MigrationValidationStateJsonConverter
-    : JsonConverter<MigrationValidationState>
-{
-    public override MigrationValidationState Read(
-        ref Utf8JsonReader reader,
-        Type typeToConvert,
-        JsonSerializerOptions options)
-    {
-        if (reader.TokenType == JsonTokenType.String)
-        {
-            return new MigrationValidationState
-            {
-                Id = reader.GetString()
-                    ?? throw new JsonException("Validation state ID must not be null.")
-            };
-        }
-        if (reader.TokenType != JsonTokenType.StartObject)
-        {
-            throw new JsonException(
-                "Validation state must be a state ID string or an object.");
-        }
-
-        string? id = null;
-        string? status = null;
-        string? reason = null;
-        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
-        {
-            if (reader.TokenType != JsonTokenType.PropertyName)
-                throw new JsonException("Validation state contains an invalid token.");
-            var property = reader.GetString();
-            if (!reader.Read())
-                throw new JsonException("Validation state property has no value.");
-            switch (property)
-            {
-                case "id":
-                    id = reader.TokenType == JsonTokenType.String
-                        ? reader.GetString()
-                        : throw new JsonException("Validation state ID must be a string.");
-                    break;
-                case "status":
-                    status = reader.TokenType is JsonTokenType.String or JsonTokenType.Null
-                        ? reader.GetString()
-                        : throw new JsonException("Validation state status must be a string or null.");
-                    break;
-                case "reason":
-                    reason = reader.TokenType is JsonTokenType.String or JsonTokenType.Null
-                        ? reader.GetString()
-                        : throw new JsonException("Validation state reason must be a string or null.");
-                    break;
-                default:
-                    reader.Skip();
-                    break;
-            }
-        }
-        if (string.IsNullOrWhiteSpace(id))
-            throw new JsonException("Validation state object requires a non-empty ID.");
-        return new MigrationValidationState
-        {
-            Id = id,
-            Status = status,
-            Reason = reason
-        };
-    }
-
-    public override void Write(
-        Utf8JsonWriter writer,
-        MigrationValidationState value,
-        JsonSerializerOptions options)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("id", value.Id);
-        if (value.Status is not null)
-            writer.WriteString("status", value.Status);
-        if (value.Reason is not null)
-            writer.WriteString("reason", value.Reason);
-        writer.WriteEndObject();
-    }
-}
-
 public sealed class MigrationProject
 {
     [JsonPropertyName("root")]
@@ -757,9 +620,6 @@ public sealed class MigrationTodo
     [JsonPropertyName("priority")]
     public required string Priority { get; set; }
 
-    [JsonPropertyName("status")]
-    public string Status { get; set; } = "pending";
-
     [JsonPropertyName("origin")]
     public string Origin { get; set; } = "mechanical";
 
@@ -771,9 +631,6 @@ public sealed class MigrationTodo
 
     [JsonPropertyName("locations")]
     public List<MigrationLocation> Locations { get; set; } = [];
-
-    [JsonPropertyName("affectedSurfaces")]
-    public List<string> AffectedStates { get; set; } = [];
 
     [JsonPropertyName("affectedFeatures")]
     public List<string> AffectedFeatures { get; set; } = [];
@@ -802,6 +659,7 @@ public sealed class MigrationTodoDiscovery
     public List<string> Evidence { get; set; } = [];
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed class MigrationRepairGuidance
 {
     [JsonPropertyName("reasonCode")]
@@ -829,8 +687,6 @@ public sealed class MigrationRepairGuidance
     [JsonPropertyName("completionConditions")]
     public List<string> CompletionConditions { get; set; } = [];
 
-    [JsonPropertyName("completionChecks")]
-    public List<MigrationCompletionCheck> CompletionChecks { get; set; } = [];
 }
 
 public sealed class MigrationGuidanceFact
@@ -900,28 +756,6 @@ public sealed class MigrationGuidanceStrategy
 
     [JsonPropertyName("risks")]
     public List<string> Risks { get; set; } = [];
-}
-
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed class MigrationCompletionCheck
-{
-    [JsonPropertyName("id")]
-    public required string Id { get; set; }
-
-    [JsonPropertyName("summary")]
-    public required string Summary { get; set; }
-
-    [JsonPropertyName("verificationKind")]
-    public required string VerificationKind { get; set; }
-
-    [JsonPropertyName("target")]
-    public required string Target { get; set; }
-
-    [JsonPropertyName("expected")]
-    public required string Expected { get; set; }
-
-    [JsonPropertyName("checkIds")]
-    public List<string> AssertionIds { get; set; } = [];
 }
 
 public sealed class MigrationTodoTouchSet

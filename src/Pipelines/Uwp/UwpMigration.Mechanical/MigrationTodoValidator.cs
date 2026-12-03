@@ -19,21 +19,6 @@ internal static class MigrationTodoValidator
     private static readonly HashSet<string> DiscoveryPhases =
         new(["implementation", "build", "runtime", "behavior"], StringComparer.Ordinal);
 
-    private static readonly HashSet<string> CompletionVerificationKinds =
-        new(
-            [
-                "surface-check",
-                "surface-binding",
-                "build-attestation",
-                "target-uwp-compatibility",
-                "report-collection-status",
-                "dependency-contract-review",
-                "activation-contract-review",
-                "report-field",
-                "todo-resolution-evidence"
-            ],
-            StringComparer.Ordinal);
-
     internal static void ValidateAndNormalize(List<MigrationTodo>? todos)
     {
         ThrowIfInvalid(Validate(todos));
@@ -48,9 +33,10 @@ internal static class MigrationTodoValidator
         var issues = Validate(todos);
         foreach (var todo in todos ?? [])
         {
-            if (todo is not null && todo.Guidance?.CompletionChecks is not { Count: > 0 })
-                issues.Add(new("missing-completion-contract",
-                    $"TODO '{todo.Id}' requires current structured completion checks; persisted contracts cannot be inferred."));
+            if (todo is not null && (todo.Guidance?.CompletionConditions is not { Count: > 0 } ||
+                todo.Guidance.Classification?.DiscriminatingTests is not { Count: > 0 }))
+                issues.Add(new("missing-repair-guidance",
+                    $"TODO '{todo.Id}' requires completion conditions and source-specific validation steps."));
         }
         ThrowIfInvalid(issues);
     }
@@ -135,9 +121,6 @@ internal static class MigrationTodoValidator
             issues.Add(new("invalid-todo-description", $"TODO '{owner}' requires a non-empty category, summary and deferred reason."));
         if (todo.Priority is not ("required" or "recommended" or "optional"))
             issues.Add(new("invalid-todo-priority", $"TODO '{owner}' has unsupported priority '{todo.Priority}'."));
-        if (todo.Status is null || !new[] { "pending", "in-progress", "in_progress", "completed", "dismissed", "blocked",
-            "accepted", "closed", "complete", "done", "resolved", "verified" }.Contains(todo.Status, StringComparer.OrdinalIgnoreCase))
-            issues.Add(new("invalid-todo-status", $"TODO '{owner}' has unsupported status '{todo.Status}'."));
         if (!TodoOrigins.Contains(todo.Origin))
         {
             issues.Add(new(
@@ -166,11 +149,11 @@ internal static class MigrationTodoValidator
         }
 
         ValidateLocations(todo.Locations, owner, issues);
-        if (todo.AffectedStates is null || todo.AffectedFeatures is null)
+        if (todo.AffectedFeatures is null)
         {
             issues.Add(new(
                 "invalid-todo-collection",
-                $"TODO '{owner}' has a null affectedSurfaces or affectedFeatures collection."));
+                $"TODO '{owner}' has a null affectedFeatures collection."));
         }
         ValidateTouchSet(todo.TouchSet, owner, issues);
         ValidateGuidanceShape(todo.Guidance, owner, issues);
@@ -273,7 +256,6 @@ internal static class MigrationTodoValidator
             || guidance.CandidateStrategies is null
             || guidance.ForbiddenShortcuts is null
             || guidance.CompletionConditions is null
-            || guidance.CompletionChecks is null
             || guidance.MechanicallyAppliedTransforms is null)
         {
             issues.Add(new(
@@ -282,8 +264,7 @@ internal static class MigrationTodoValidator
             return;
         }
         if (guidance.Facts.Any(fact => fact is null)
-            || guidance.CandidateStrategies.Any(strategy => strategy is null)
-            || guidance.CompletionChecks.Any(check => check is null))
+            || guidance.CandidateStrategies.Any(strategy => strategy is null))
         {
             issues.Add(new(
                 "invalid-guidance-node",
@@ -299,34 +280,8 @@ internal static class MigrationTodoValidator
             issues.Add(new("invalid-guidance-evidence", $"TODO '{owner}' requires unique, non-empty fact and strategy IDs, summaries and non-null strategy collections."));
         foreach (var fact in guidance.Facts)
             ValidateLocations(fact.Locations, owner, issues);
-        var duplicateCheck = guidance.CompletionChecks
-            .GroupBy(check => check.Id, StringComparer.Ordinal)
-            .FirstOrDefault(group =>
-                string.IsNullOrWhiteSpace(group.Key) || group.Count() > 1);
-        if (duplicateCheck is not null ||
-            guidance.CompletionChecks.Any(check =>
-                string.IsNullOrWhiteSpace(check.Summary) ||
-                string.IsNullOrWhiteSpace(check.VerificationKind) ||
-                !CompletionVerificationKinds.Contains(
-                    check.VerificationKind) ||
-                string.IsNullOrWhiteSpace(check.Target) ||
-                string.IsNullOrWhiteSpace(check.Expected) ||
-                check.AssertionIds is null ||
-                check.VerificationKind is "surface-check" or "surface-binding" &&
-                    (check.Expected != "passed" ||
-                     check.AssertionIds.Count == 0 ||
-                     check.AssertionIds.Any(id =>
-                         id is not ("target-reachable" or "uia-structure-match"))) ||
-                check.VerificationKind == "surface-binding" && check.Target != owner ||
-                check.AssertionIds.Any(string.IsNullOrWhiteSpace) ||
-                check.AssertionIds.Distinct(StringComparer.Ordinal).Count() !=
-                    check.AssertionIds.Count))
-        {
-            issues.Add(new(
-                "invalid-completion-check",
-                $"TODO '{owner}' completion checks require unique non-empty IDs, summaries, verification kinds, targets, and expected outcomes."));
-        }
-
+        ValidateStringCollection(guidance.ForbiddenShortcuts, $"TODO '{owner}' forbiddenShortcuts", issues);
+        ValidateStringCollection(guidance.CompletionConditions, $"TODO '{owner}' completionConditions", issues);
         var classification = guidance.Classification;
         if (classification is null)
         {
@@ -349,6 +304,7 @@ internal static class MigrationTodoValidator
             || classification.Candidates.Any(candidate => string.IsNullOrWhiteSpace(candidate.Type) || string.IsNullOrWhiteSpace(candidate.Reason))
             || classification.Candidates.Select(candidate => candidate.Type).Distinct(StringComparer.Ordinal).Count() != classification.Candidates.Count)
             issues.Add(new("invalid-classification-description", $"TODO '{owner}' classification requires a summary and unique, non-empty candidate types and reasons."));
+        ValidateStringCollection(classification.DiscriminatingTests, $"TODO '{owner}' validation steps", issues);
     }
 
     private static void ValidateGuidanceSemantics(
@@ -437,41 +393,6 @@ internal static class MigrationTodoValidator
             guidance.CompletionConditions.Add(
                 "The detected source invariant is implemented by the target and verified for every affected state.");
         }
-        if (guidance.CompletionChecks.Count == 0)
-        {
-            if (todo.AffectedStates.Count > 0)
-            {
-                foreach (var stateId in todo.AffectedStates
-                    .Distinct(StringComparer.Ordinal)
-                    .Order(StringComparer.Ordinal))
-                {
-                    guidance.CompletionChecks.Add(new MigrationCompletionCheck
-                    {
-                        Id =
-                            $"{todo.Id.ToLowerInvariant()}-state-{guidance.CompletionChecks.Count + 1}",
-                        Summary =
-                            $"State '{stateId}' preserves the TODO source invariant.",
-                        VerificationKind = "surface-check",
-                        Target = stateId,
-                        Expected = "passed",
-                        AssertionIds = ["target-reachable", "uia-structure-match"]
-                    });
-                }
-            }
-            else
-            {
-                guidance.CompletionChecks.Add(new MigrationCompletionCheck
-                {
-                    Id = $"{todo.Id.ToLowerInvariant()}-resolution-evidence",
-                    Summary =
-                        "The TODO has evidence-backed terminal resolution.",
-                    VerificationKind = "todo-resolution-evidence",
-                    Target = todo.Id,
-                    Expected = "terminal-with-evidence"
-                });
-            }
-        }
-
         foreach (var fact in guidance.Facts)
         {
             fact.Locations ??= [];
@@ -481,10 +402,6 @@ internal static class MigrationTodoValidator
             strategy.Actions ??= [];
             strategy.Preconditions ??= [];
             strategy.Risks ??= [];
-        }
-        foreach (var check in guidance.CompletionChecks)
-        {
-            check.AssertionIds ??= [];
         }
     }
 

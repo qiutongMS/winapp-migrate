@@ -17,7 +17,7 @@ public partial class MigrateCommandTests
     [DataRow("using Windows.UI.Core; CoreDispatcher dispatcher;", "UWPC002")]
     [DataRow("var view = Windows.UI.ViewManagement.ApplicationView.GetForCurrentView();", "UWPC004")]
     [DataRow("using Microsoft.UI.Xaml; var text = $\"Window: {Window.Current}\";", "UWPC003")]
-    public async Task Verify_RejectsCurrentUwpResidueRegardlessOfTodoLabel(string code, string rule)
+    public async Task Verify_RejectsCurrentUwpResidue(string code, string rule)
     {
         var source = await CreateUwpSourceAsync("CompatibilityApp");
         var target = NewTarget("compatibility-output");
@@ -30,18 +30,8 @@ public partial class MigrateCommandTests
 
         Assert.AreEqual(1, failed, diagnostic);
         StringAssert.Contains(diagnostic, $"Compatibility.cs:1: [{rule}]");
-        var reportPath = Path.Combine(target.FullName, "migration-report.json");
-        var report = JsonNode.Parse(await File.ReadAllTextAsync(reportPath))!;
-        var todo = report["todos"]!.AsArray()
-            .Single(item => item!["id"]!.GetValue<string>() == "UWMIG017")!;
-        todo["status"] = "verified";
-        await File.WriteAllTextAsync(reportPath, report.ToJsonString());
         var (stillFailed, _) = await InvokeVerifyAsync(target);
         Assert.AreEqual(1, stillFailed);
-        using (var current = await ReadReportAsync(target))
-            Assert.AreEqual("pending", current.RootElement.GetProperty("todos").EnumerateArray()
-                .Single(item => item.GetProperty("id").GetString() == "UWMIG017")
-                .GetProperty("status").GetString());
 
         await WriteAsync(target, "Compatibility.cs", "var window = App.MainWindow;");
         var (repaired, repairedOutput) = await InvokeVerifyAsync(target);
@@ -138,9 +128,10 @@ public partial class MigrateCommandTests
             Path.Combine(target.FullName, "migration-report.json"),
             TestContext.CancellationToken));
         Assert.AreEqual(
-            "1.7",
+            "2.0",
             report.RootElement.GetProperty("schemaVersion").GetString());
         Assert.IsFalse(report.RootElement.TryGetProperty("todoGraph", out _));
+        Assert.IsFalse(report.RootElement.TryGetProperty("validation", out _));
         var todos = report.RootElement.GetProperty("todos")
             .EnumerateArray()
             .ToDictionary(todo => todo.GetProperty("id").GetString()!);
@@ -164,13 +155,11 @@ public partial class MigrateCommandTests
                 .GetArrayLength() > 0);
             var guidance = todo.GetProperty("guidance");
             Assert.IsTrue(guidance.GetProperty("facts").GetArrayLength() > 0);
-            Assert.IsTrue(guidance.GetProperty("completionChecks")
+            Assert.IsTrue(guidance.GetProperty("completionConditions")
                 .GetArrayLength() > 0);
-            Assert.IsFalse(guidance.GetProperty("completionChecks")
-                .EnumerateArray()
-                .Any(check =>
-                    check.GetProperty("verificationKind").GetString() ==
-                    "state-set"));
+            Assert.IsTrue(guidance.GetProperty("classification").GetProperty("discriminatingTests").GetArrayLength() > 0);
+            Assert.IsFalse(guidance.TryGetProperty("completionChecks", out _));
+            Assert.IsFalse(todo.TryGetProperty("affectedSurfaces", out _));
             Assert.IsTrue(guidance.GetProperty("candidateStrategies")
                 .EnumerateArray()
                 .All(strategy =>
@@ -183,16 +172,6 @@ public partial class MigrateCommandTests
         Assert.AreEqual(
             "startup-lifecycle",
             todos["UWMIG004"].GetProperty("category").GetString());
-        foreach (var id in new[] { "UWMIG001", "UWMIG004" })
-        {
-            var checks = todos[id].GetProperty("guidance").GetProperty("completionChecks").EnumerateArray();
-            var check = checks.Single(check => check.GetProperty("verificationKind").GetString() == "surface-binding");
-            Assert.IsTrue(todos[id].GetProperty("guidance").GetProperty("completionChecks").EnumerateArray()
-                .Any(check => check.GetProperty("verificationKind").GetString() == "todo-resolution-evidence"));
-            Assert.AreEqual("surface-binding", check.GetProperty("verificationKind").GetString());
-            Assert.AreEqual(id, check.GetProperty("target").GetString());
-            Assert.AreEqual(0, todos[id].GetProperty("affectedSurfaces").GetArrayLength());
-        }
         Assert.AreEqual(
             "App.xaml",
             todos["UWMIG001"].GetProperty("touchSet")
@@ -246,7 +225,6 @@ public partial class MigrateCommandTests
             TestContext.CancellationToken))!;
         var todos = report["todos"]!.AsArray()
             .ToDictionary(todo => todo!["id"]!.GetValue<string>());
-        todos["UWMIG001"]!["status"] = "accepted";
         if (field == "dependsOn")
             todos["UWMIG001"]![field] = new JsonArray("UWMIG003");
         if (field == "workSlices")
@@ -260,13 +238,13 @@ public partial class MigrateCommandTests
         };
         if (field == "todoGraph")
             report[field] = new JsonObject
-        {
-            ["status"] = "valid",
-            ["workItems"] = new JsonArray(),
-            ["edges"] = new JsonArray(),
-            ["executionWaves"] = new JsonArray(),
-            ["issues"] = new JsonArray()
-        };
+            {
+                ["status"] = "valid",
+                ["workItems"] = new JsonArray(),
+                ["edges"] = new JsonArray(),
+                ["executionWaves"] = new JsonArray(),
+                ["issues"] = new JsonArray()
+            };
         await File.WriteAllTextAsync(
             reportPath,
             report.ToJsonString(new JsonSerializerOptions

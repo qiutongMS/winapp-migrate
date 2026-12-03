@@ -6,9 +6,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using WinAppMigration.Cli.Pipelines.Uwp;
 using UwpMigration.Contracts;
-using UwpMigration.Enforcement;
+using UwpMigration.Workflow;
 using UwpMigration.Mechanical;
-using WinAppMigration.Enforcement;
 
 namespace UwpMigration.Mechanical.Tests;
 
@@ -660,13 +659,14 @@ public sealed class MigrateProjectItemDecisionTests : MigrateCommandTestBase
     }
 
     [TestMethod]
-    public async Task DecideProjectItem_WaitsForEnforcementLockBeforeEvaluatingOrWriting()
+    public async Task DecideProjectItem_WaitsForReportLockBeforeEvaluatingOrWriting()
     {
         var (_, target) = await CreateDecisionMigrationAsync("LockedDecisionApp", includeDispositionItems: true);
         var facts = await ArrangeTargetFactsAsync(target);
         var items = await ReadDecisionItemsAsync(target);
         var before = await ReadAsync(target, "migration-report.json");
-        await using var enforcementLock = await EnforcementStore.AcquireLockAsync(target, TestContext.CancellationToken);
+        await using var reportLock = await MigrationReportStore.AcquireTransactionLockAsync(
+            Path.Combine(target.FullName, "migration-report.json"), TestContext.CancellationToken);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
         var operation = new UwpMechanicalService(FakeMsBuildEvaluator).DecideProjectItemAsync(
             new(target, ItemId(items, @"Legacy\**\*.json"), "target-not-required",

@@ -597,9 +597,6 @@ public static partial class MechanicalMigration
             string targetRoot,
             MigrationReport report)
         {
-            var previousStatus = report.Todos
-                .FirstOrDefault(todo => todo.Id == "UWMIG015")
-                ?.Status;
             report.Todos.RemoveAll(todo => todo.Id == "UWMIG015");
 
             var locations = FindCoreWindowResidualLocations(targetRoot);
@@ -608,7 +605,7 @@ public static partial class MechanicalMigration
                 return;
             }
 
-            report.Todos.Add(CreateCoreWindowResidualTodo(locations, previousStatus));
+            report.Todos.Add(CreateCoreWindowResidualTodo(locations));
         }
 
         private static List<MigrationLocation> FindCoreWindowResidualLocations(

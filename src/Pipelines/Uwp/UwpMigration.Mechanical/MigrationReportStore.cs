@@ -22,9 +22,17 @@ internal static class MigrationReportStore
         MigrationReport? report;
         try
         {
-            report = JsonSerializer.Deserialize(
-                await File.ReadAllTextAsync(reportPath, cancellationToken),
-                MigrateJsonContext.Default.MigrationReport);
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(reportPath, cancellationToken));
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("migration-report.json did not contain a migration report.");
+            var schema = root.TryGetProperty("schemaVersion", out var version) && version.ValueKind == JsonValueKind.String
+                ? version.GetString() : null;
+            if (schema != MigrationReport.CurrentSchemaVersion)
+                throw new InvalidDataException(
+                    $"migration-report.json schemaVersion '{schema ?? "<missing or invalid>"}' is not supported. " +
+                    $"Only {MigrationReport.CurrentSchemaVersion} is supported; preserve the original report and create a fresh target.");
+            report = root.Deserialize(MigrateJsonContext.Default.MigrationReport);
         }
         catch (JsonException exception)
         {
@@ -37,12 +45,6 @@ internal static class MigrationReportStore
         {
             throw new InvalidDataException(
                 "migration-report.json did not contain a migration report.");
-        }
-        if (report.SchemaVersion != MigrationReport.CurrentSchemaVersion)
-        {
-            throw new InvalidDataException(
-                $"migration-report.json schemaVersion '{report.SchemaVersion}' is not supported. " +
-                $"Only {MigrationReport.CurrentSchemaVersion} is supported; preserve the original report.");
         }
         if (report.Source is null || report.Target is null)
         {
@@ -296,15 +298,6 @@ internal static class MigrationReportStore
             decision.Verification ??= new MigrationProjectItemDecisionVerification();
             decision.Verification.ProjectEvidence ??= [];
         }
-        report.Validation ??= new MigrationValidation();
-        report.Validation.SourceBaseline ??= new MigrationValidationPhase
-        {
-            EvidenceRoot = ".migration-evidence/source"
-        };
-        report.Validation.TargetReplay ??= new MigrationValidationPhase
-        {
-            EvidenceRoot = ".migration-evidence/target"
-        };
     }
 }
 

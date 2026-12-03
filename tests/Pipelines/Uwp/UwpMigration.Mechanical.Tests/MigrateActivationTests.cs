@@ -8,6 +8,8 @@ using WinAppMigration.Cli.Pipelines.Uwp;
 using UwpMigration.Contracts;
 using UwpMigration.Mechanical;
 
+using UwpMigration.Workflow;
+
 namespace UwpMigration.Mechanical.Tests;
 
 [TestClass]
@@ -54,7 +56,7 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
 
         Assert.AreEqual(0, exit, output);
         using var report = await ReadReportAsync(target);
-        Assert.AreEqual("1.7", report.RootElement.GetProperty("schemaVersion").GetString());
+        Assert.AreEqual("2.0", report.RootElement.GetProperty("schemaVersion").GetString());
         var analysis = report.RootElement.GetProperty("activationAnalysis");
         Assert.AreEqual("passed", analysis.GetProperty("status").GetString());
         var contracts = analysis.GetProperty("contracts").EnumerateArray().ToList();
@@ -121,13 +123,12 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
         Assert.AreEqual(2, mechanical.GetProperty("migratedContracts").GetInt32());
         Assert.AreEqual(2, mechanical.GetProperty("verifiedContracts").GetInt32());
         Assert.IsTrue(report.RootElement.GetProperty("todos").EnumerateArray().Any(todo =>
-            todo.GetProperty("id").GetString() == "UWMIG002"
-            && todo.GetProperty("status").GetString() == "pending"));
+            todo.GetProperty("id").GetString() == "UWMIG002"));
     }
 
     [TestMethod]
     [TestCategory("MigrationAcceptance")]
-    public async Task Verify_IsIdempotentDetectsActivationDriftAndPreservesSemanticState()
+    public async Task Verify_IsIdempotentDetectsActivationDriftAndPreservesTodoHistory()
     {
         var source = await CreateSourceAsync(
             "ActivationVerifyApp",
@@ -149,18 +150,10 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
         var (migrateExit, migrateOutput) = await InvokeMigrateAsync(source, target);
         Assert.AreEqual(0, migrateExit, migrateOutput);
 
-        var reportPath = Path.Combine(target.FullName, "migration-report.json");
-        var reportNode = JsonNode.Parse(await File.ReadAllTextAsync(
-            reportPath,
-            TestContext.CancellationToken))!;
-        reportNode["validation"]!["sourceBaseline"]!["status"] = "captured";
-        var manifestTodo = reportNode["todos"]!.AsArray()
-            .Single(todo => todo!["id"]!.GetValue<string>() == "UWMIG002")!;
-        manifestTodo["status"] = "resolved";
-        await File.WriteAllTextAsync(
-            reportPath,
-            reportNode.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
-            TestContext.CancellationToken);
+        await TodoExecutionService.RecordImplementationAsync(
+            target, "UWMIG002", "implemented", "Routed protocol and file activation.");
+        var progressPath = Path.Combine(target.FullName, ".migration-evidence", "todo-progress.json");
+        var originalHistory = await File.ReadAllTextAsync(progressPath, TestContext.CancellationToken);
 
         var (firstExit, firstOutput) = await InvokeVerifyAsync(target);
         var (secondExit, secondOutput) = await InvokeVerifyAsync(target);
@@ -196,21 +189,8 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
                     contract.GetProperty("category").GetString() ==
                     "windows.fileTypeAssociation");
             Assert.AreEqual("drifted", drifted.GetProperty("verificationStatus").GetString());
-            Assert.AreEqual(
-                "captured",
-                driftReport.RootElement
-                    .GetProperty("validation")
-                    .GetProperty("sourceBaseline")
-                    .GetProperty("status")
-                    .GetString());
-            Assert.AreEqual(
-                "resolved",
-                driftReport.RootElement
-                    .GetProperty("todos")
-                    .EnumerateArray()
-                    .Single(todo => todo.GetProperty("id").GetString() == "UWMIG002")
-                    .GetProperty("status")
-                    .GetString());
+            Assert.IsTrue(driftReport.RootElement.GetProperty("todos").EnumerateArray()
+                .Any(todo => todo.GetProperty("id").GetString() == "UWMIG002"));
         }
 
         targetManifest.Descendants()
@@ -230,6 +210,7 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
             .Single(contract =>
                 contract.GetProperty("category").GetString() == "windows.protocol");
         Assert.AreEqual("missing", missing.GetProperty("verificationStatus").GetString());
+        Assert.AreEqual(originalHistory, await File.ReadAllTextAsync(progressPath, TestContext.CancellationToken));
     }
 
     [TestMethod]
@@ -289,16 +270,13 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
             "protocol-attribute-review-required"));
         Assert.AreEqual(1, report.RootElement.GetProperty("mechanicalVerification")
             .GetProperty("activationContracts").GetProperty("reviewRequiredContracts").GetInt32());
-        var checks = report.RootElement.GetProperty("todos").EnumerateArray()
+        var conditions = report.RootElement.GetProperty("todos").EnumerateArray()
             .Single(todo => todo.GetProperty("id").GetString() == "UWMIG002")
-            .GetProperty("guidance").GetProperty("completionChecks").EnumerateArray().ToArray();
-        var review = checks.Single(check =>
-            check.GetProperty("verificationKind").GetString() == "activation-contract-review");
-        StringAssert.Contains(review.GetProperty("expected").GetString()!, "payload");
-        Assert.IsTrue(checks.Any(check =>
-            check.GetProperty("verificationKind").GetString() == "build-attestation"));
-        Assert.IsFalse(checks.Any(check =>
-            check.GetProperty("verificationKind").GetString() is "report-field" or "surface-check"));
+            .GetProperty("guidance").GetProperty("completionConditions").EnumerateArray()
+            .Select(condition => condition.GetString()!).ToArray();
+        Assert.IsTrue(conditions.Any(condition => condition.Contains("payload", StringComparison.Ordinal) &&
+            condition.Contains("repeat-activation", StringComparison.Ordinal) && condition.Contains("error", StringComparison.Ordinal)));
+        Assert.IsTrue(conditions.Any(condition => condition.Contains("build", StringComparison.Ordinal)));
         var targetManifest = XDocument.Load(
             Path.Combine(target.FullName, "Package.appxmanifest"));
         Assert.IsFalse(targetManifest.Descendants().Any(element =>
@@ -589,6 +567,8 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
     [DataRow("1.3")]
     [DataRow("1.4")]
     [DataRow("1.5")]
+    [DataRow("1.6")]
+    [DataRow("1.7")]
     public async Task Verify_RejectsHistoricalSchemasWithoutChangingReport(string schema)
     {
         var source = await CreateSourceAsync(
@@ -604,7 +584,6 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
             reportPath,
             TestContext.CancellationToken))!;
         report["schemaVersion"] = schema;
-        report["validation"]!["sourceBaseline"]!["status"] = "captured";
         report["dependencyAnalysis"]!["status"] = "resolved";
         report["dependencyAnalysis"]!["issues"]!.AsArray().Add(new JsonObject
         {
@@ -645,7 +624,6 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
             ["id"] = "UWMIG-LEGACY",
             ["category"] = "legacy-fixture",
             ["priority"] = "required",
-            ["status"] = "accepted",
             ["summary"] = "Preserve the old TODO.",
             ["reason"] = "This reason must survive the schema upgrade.",
             ["locations"] = new JsonArray
@@ -666,7 +644,7 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
         var (exit, output) = await InvokeVerifyAsync(target);
 
         Assert.AreNotEqual(0, exit, output);
-        StringAssert.Contains(output, "missing-completion-contract");
+        StringAssert.Contains(output, "missing-repair-guidance");
         Assert.AreEqual(original, await File.ReadAllTextAsync(reportPath, TestContext.CancellationToken));
     }
 

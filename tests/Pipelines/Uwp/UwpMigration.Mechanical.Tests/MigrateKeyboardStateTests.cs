@@ -831,7 +831,7 @@ public partial class MigrateCommandTests
     }
 
     [TestMethod]
-    public async Task Verify_KeyboardStateResidualIsIdempotentAndPreservesStatus()
+    public async Task Verify_KeyboardStateResidualIsIdempotent()
     {
         var source = await CreateUwpSourceAsync("VerifyKeyboardStateApp");
         await WriteAsync(source, "Keyboard.cs", """
@@ -847,19 +847,6 @@ public partial class MigrateCommandTests
         ArrangeTemplateCreation(target, "VerifyKeyboardStateApp");
         var (migrateExit, migrateOutput) = await InvokeAsync(source, target);
         Assert.AreEqual(0, migrateExit, migrateOutput);
-
-        var reportPath = Path.Combine(target.FullName, "migration-report.json");
-        var reportNode = JsonNode.Parse(await File.ReadAllTextAsync(
-            reportPath,
-            TestContext.CancellationToken))!;
-        var todoNode = reportNode["todos"]!.AsArray()
-            .Single(todo => todo!["id"]!.GetValue<string>() == "UWMIG015")!;
-        todoNode["status"] = "accepted";
-        await File.WriteAllTextAsync(
-            reportPath,
-            reportNode.ToJsonString(
-                new JsonSerializerOptions { WriteIndented = true }),
-            TestContext.CancellationToken);
 
         var (firstExit, firstOutput) = await InvokeVerifyAsync(target);
         Assert.AreEqual(1, firstExit, firstOutput);
@@ -879,9 +866,7 @@ public partial class MigrateCommandTests
             .Where(todo => todo.GetProperty("id").GetString() == "UWMIG015")
             .ToArray();
         Assert.HasCount(1, matchingTodos);
-        Assert.AreEqual(
-            "accepted",
-            matchingTodos[0].GetProperty("status").GetString());
+        Assert.IsFalse(matchingTodos[0].TryGetProperty("status", out _));
         Assert.AreEqual(
             firstGuidance,
             matchingTodos[0].GetProperty("guidance").GetRawText());

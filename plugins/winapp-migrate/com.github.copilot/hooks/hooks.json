@@ -4,7 +4,7 @@
     "preToolUse": [
       {
         "type": "command",
-        "powershell": "& \"${PLUGIN_ROOT}/com.github.copilot/hooks/guard-skill-execution.ps1\" -ContractPath \"${PLUGIN_ROOT}/skills/uwp-to-winapp/skill-execution-contract.json\"",
+        "powershell": "& \"${PLUGIN_ROOT}/com.github.copilot/hooks/guard-development.ps1\"",
         "timeoutSec": 5
       }
     ]

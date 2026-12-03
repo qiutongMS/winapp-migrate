@@ -20,7 +20,8 @@ public sealed class MigrationTodoValidationTests
         Assert.IsNull(todo.Discovery);
         Assert.IsNotNull(todo.Guidance);
         Assert.IsNotEmpty(todo.Guidance.Facts);
-        Assert.IsNotEmpty(todo.Guidance.CompletionChecks);
+        Assert.IsNotEmpty(todo.Guidance.CompletionConditions);
+        Assert.IsNotEmpty(todo.Guidance.Classification!.DiscriminatingTests);
         CollectionAssert.Contains(
             todo.AffectedFeatures,
             todo.Category);
@@ -149,7 +150,7 @@ public sealed class MigrationTodoValidationTests
         Assert.IsNotEmpty(todo.Guidance.CandidateStrategies);
         Assert.IsNotEmpty(todo.Guidance.ForbiddenShortcuts);
         Assert.IsNotEmpty(todo.Guidance.CompletionConditions);
-        Assert.IsNotEmpty(todo.Guidance.CompletionChecks);
+        Assert.IsNotEmpty(todo.Guidance.Classification!.DiscriminatingTests);
     }
 
     private static MigrationReport Report(params MigrationTodo[] todos) =>

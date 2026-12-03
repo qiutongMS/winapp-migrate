@@ -7,9 +7,9 @@ description: "Use immediately when migrating, porting, or converting a C# UWP ap
 
 Preserve the application; do not redesign it. Keep every page, control, resource, helper, and navigation destination unless authoritative platform evidence proves that WinUI 3 has no desktop equivalent. Preserve consumed values, events, bindings, asynchronous completion, errors, and lifetime behavior; empty shims are not replacements.
 
-Use `winapp-migrate uwp` for conversion, TODO bookkeeping, and development. Machine acceptance, surface binding, and source/UIA comparison are not part of this product. Do not invoke raw `winapp run`, `winapp build`, or `winapp ui`. The tool owns report facts and development process identity; the agent owns source understanding and target implementation. Keep app-specific adapters in the migrated solution, not in the migration tools.
+Use `winapp-migrate uwp` for conversion, TODO bookkeeping, and build/run. Use released `winapp ui` directly for UI validation after launch. Do not invoke raw `winapp run` or `winapp build`: the migration gateway owns the first-pass ordering and saves diagnostics. The tool owns mechanical report facts and implementation history; the agent owns source understanding, target repairs, and TODO validation. Keep app-specific adapters in the migrated solution, not in the migration tools.
 
-The order is **mechanical conversion -> parallel first-pass TODO implementation -> integrated build/run -> implementation review and honest handoff**. Complete the first implementation pass for every current TODO before any target build or launch. This is an implementation-order constraint, not a surface plan, proof binding, source baseline, or acceptance checkpoint.
+The order is **mechanical conversion -> parallel first-pass TODO implementation -> integrated build/run -> TODO validation and iterative repair -> honest handoff**. Complete the first implementation pass for every current TODO before any target or library build or launch.
 
 Normal development observations do not prove app equivalence. Behavioral, pixel, lifecycle, restoration, timing, pointer-input, accessibility-quality, and business-logic equivalence remain separate validation obligations, not permission to omit implementation.
 
@@ -43,7 +43,7 @@ Use `decide-project-item` for report-declared project-item decisions.
 
 ## 2. Complete the first TODO implementation pass
 
-Read the current TODO list and each item's detection facts, candidate strategies, risks, forbidden shortcuts, and completion checks before implementing its repair. Strategies are non-exhaustive; choose a source-preserving implementation rather than forcing a suggested approach. Do not build the target or its libraries to discover the initial repair scope.
+Read the current TODO list in `migration-report.json` and every item's full guidance: detection facts, candidate strategies, risks, forbidden shortcuts, `completionConditions`, and `classification.discriminatingTests`. `todo status` reports progress, not the complete guidance. Read bounded sections when necessary; a truncated tool response does not count as reading an item completely. Strategies are non-exhaustive; choose a source-preserving implementation rather than forcing a suggested approach. Do not build the target or its libraries to discover the initial repair scope.
 
 ```powershell
 winapp-migrate uwp todo status "<target>"
@@ -60,21 +60,23 @@ winapp-migrate uwp todo status "<target>"
 
 The first `dev build` or `dev run`, including `--debug-output`, is blocked until every current TODO is implemented, including recommended/optional items and obligations discovered before that attempt. `pendingFirstPass: 0` means the implementation-order prerequisite is satisfied, not that the app is correct. Parents should own integration and final bookkeeping rather than letting children declare the shared target ready.
 
-`todo status` and `todo record` read implementation bookkeeping only: `verificationStatus: not-assessed` is not a pass or a failed verification. Do not create a surface plan, bind TODO surfaces, or collect canonical receipts.
+`todo status` and `todo record` read implementation bookkeeping only: `verificationStatus: not-assessed` is neither a pass nor a failed behavioral check. Implementation must still be validated after the common build and launch.
 
-## 3. Build, debug, review and report implementation
+## 3. Build, launch and validate the TODO repairs
 
 After integrating and recording the entire first pass, run the common build, then launch and inspect the app.
 
 ```powershell
 winapp-migrate uwp dev build "<target>"
 winapp-migrate uwp dev run "<target>"
-winapp-migrate uwp dev ui "<target>" -- list-windows --json
-winapp-migrate uwp dev ui "<target>" -- inspect -w <target-hwnd> --json
+winapp ui list-windows --json
+winapp ui inspect -w <target-hwnd> --json
 ```
 
-Once the first allowed build/run attempt begins, normal iterative build/run/UI remains available even if it fails or later work reopens TODOs. Record actual failures against the existing TODO, repair them, and rebuild; `todo discover` is for a genuinely new migration obligation, not each compiler diagnostic. Preserve consumed behavior and finish known implementation work before the final review.
+Identify the launched target's windows using the PID returned by `dev run`; recheck after restart and do not interact with unrelated app instances. Validate each TODO's completion conditions and discriminating tests, using source review, targeted unit/integration tests, activation exercises and native WinApp UI as appropriate. Startup side effects, resource precedence, consumed values, event ordering, cancellation, lifecycle and picker behavior need checks suited to those contracts; a visible first window or matching UI tree is insufficient.
 
-Use `dev run --debug-output` for foreground runtime diagnostics. Development commands save diagnostic logs without canonical proofs, automatic screenshots, comparison reports, or acceptance progress. If useful, request a target screenshot explicitly with `dev ui -- screenshot -w <target-hwnd> --output ".migration-evidence\development\target.png"`. It remains diagnostic evidence, not a canonical acceptance receipt.
+Once the first allowed build/run attempt begins, normal iterative development remains available even if it fails or later work reopens TODOs. Record actual failures against the existing TODO, repair them, rebuild and rerun the affected checks. `todo discover` is for a genuinely new migration obligation, not each compiler diagnostic. Run `uwp verify` on the repaired target and finish known implementation work before handoff.
 
-Report actual build/launch results, preserved source behavior, remaining TODOs, and unverified behavioral obligations. `todo record --outcome implemented` records implementation bookkeeping only. Do not invent a surface plan, rewrite pending verification as verified, or claim machine completion. Budget and no-progress stopping belong to the host.
+Use `dev run --debug-output` for foreground runtime diagnostics. Build/run commands save diagnostic logs. Use `winapp ui --help` for native UI operations; request screenshots explicitly when useful, keep their output inside the target workspace, and do not confuse a screenshot with a functional test.
+
+Report actual mechanical and build/launch results, each TODO repair and the checks performed with their outcomes, remaining failures, and behavior that could not be validated. `todo record --outcome implemented` records implementation, not behavioral success. Budget and no-progress stopping belong to the host.

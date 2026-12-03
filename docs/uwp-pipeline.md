@@ -2,7 +2,7 @@
 
 Start with the [repository code guide](../README.md) for entry points and developer commands, and the [UWP Skill](../plugins/winapp-migrate/skills/uwp-to-winapp/SKILL.md) for the agent procedure.
 
-The product performs mechanical conversion, TODO repair bookkeeping, and target development. It does not implement machine acceptance, source execution/capture/comparison, surface plans, or a proof-based completion workflow.
+The product performs mechanical conversion, TODO repair bookkeeping, and target build/run. The agent validates the repaired TODOs against their source behavior using the generated guidance, targeted tests and released WinApp UI.
 
 ## Host prerequisites
 
@@ -21,7 +21,8 @@ winapp-migrate uwp todo record <target> <todo-id> --outcome <implemented|failed>
 winapp-migrate uwp todo discover <target> <todo-id> --category <category> --priority <priority> --summary <text> --reason <text> --phase <phase> --signature <signature> --evidence <path>
 winapp-migrate uwp dev build <target>
 winapp-migrate uwp dev run <target> [--debug-output]
-winapp-migrate uwp dev ui <target> -- <winapp-ui-arguments>
+winapp ui list-windows --json
+winapp ui inspect -w <target-hwnd> --json
 ```
 
 Use each command's `--help` for evidence, build-selection and project-item options. `create` accepts `--package-identity <guid>` and `--portable-report` to stabilize template identity and relocate target-root addressing; portable reports still depend on the recorded source checkout.
@@ -58,13 +59,13 @@ Known incompatible contracts include `Window.Current`, UWP window/dispatcher API
 
 ## TODO implementation bookkeeping
 
-`todo status/record` read the current report and implementation history only. They do not load a surface plan, fingerprint the app or assess runtime evidence. Pending required implementation takes priority, followed by other pending TODOs; when no implementation remains, the next phase is `implementation-review`, not an acceptance gate.
+`todo status/record` read the current report and implementation history only. Pending required implementation takes priority, followed by other pending TODOs. When no implementation remains, `implementation-review` directs the agent to build, launch and validate the TODO completion conditions; it is not an automatic correctness verdict. Guidance retains detection facts, candidate strategies, risks, completion conditions and `classification.discriminatingTests`, not machine surface/check bindings.
 
-`record` accepts `implemented` or `failed`, retains concise summaries, failure signatures, retry notes and evidence paths, and reports `verificationStatus: not-assessed` with `verificationScope: implementation-bookkeeping`. Existing history survives target changes and TODOs leaving the current report. Legacy approach metadata remains readable and inert; it neither grants retry permission nor establishes success.
+`record` accepts `implemented` or `failed`, retains concise summaries, failure signatures, retry notes and evidence paths, and reports `verificationStatus: not-assessed` with `verificationScope: implementation-bookkeeping`. A TODO's latest recorded outcome determines implementation status. Existing history survives target changes and TODOs leaving the current report. Mechanical TODOs describe detected obligations and have no independent status label.
 
 `discover` adds a genuinely new migration obligation with category, origin, phase, signature, evidence and touch/conflict scope. Record ordinary compiler/runtime failures against the existing TODO rather than manufacturing a new obligation for each diagnostic. Declared strategies are non-exhaustive; the source contract determines the implementation.
 
-Report schema remains `1.7`. TODO history uses schema `3.1` at `.migration-evidence/enforcement/todo-progress.json`, adding the optional `firstDevelopmentStartedAt` timestamp. Schema `3.0` remains readable and is upgraded on the next bookkeeping write without discarding history; earlier unsupported schemas still fail explicitly. Existing report completion-check vocabulary and validation fields remain readable for report compatibility and repair guidance; they do not activate an acceptance engine. Old acceptance artifacts are neither consumed nor rewritten.
+Report schema is `2.0`, without the old validation/state-plan fields, affected-surface IDs or structured completion-check protocol. TODO history is schema `4.0` at `.migration-evidence/todo-progress.json`, containing per-TODO implementation/failure events and optional `firstDevelopmentStartedAt`. Approach-selection history and redundant event sequence/attempt counters are not part of this format. Unsupported formats fail explicitly without replacement or automatic conversion. Start with a fresh target rather than editing schema numbers or overwriting prior repaired work.
 
 ## First implementation pass
 
@@ -72,26 +73,26 @@ Before the first target development build/run, complete and record the source im
 
 When the host supports delegation, execute independent first-pass repairs with concurrent subagents. Partition by disjoint touched files and conflict/shared-contract boundaries, assign overlapping TODOs to one owner, and keep shared project/resource/startup edits under one owner. Give each child its relevant guidance, explicit file ownership, shared interfaces, and a prohibition on target/library build, launch and UI operations. Children return code changes, covered obligations and blockers. The parent integrates every group, reviews the combined source, and records the completed implementations before the common build. Unsupported delegation or inseparable work uses one owner without bypassing the ordering.
 
-`todo status` exposes `pendingFirstPass`, counting pending current TODOs before development begins, and `firstDevelopmentStartedAt`. The first `dev build` or `dev run` checks the same implementation assessments under the workspace operation lock and reports pending TODO IDs without invoking WinApp if any remain. With no pending implementations, it persists `firstDevelopmentStartedAt` before invoking the first attempt. No separate approval or acceptance command is required.
+`todo status` exposes `pendingFirstPass`, counting pending current TODOs before development begins, and `firstDevelopmentStartedAt`. The first `dev build` or `dev run` checks implementation records under the report transaction lock and reports pending TODO IDs without invoking WinApp if any remain. With no pending implementations, it persists `firstDevelopmentStartedAt` before invoking the first attempt. Invalid build arguments do not release this gate.
 
-This is a one-time ordering constraint: once an allowed attempt begins, a failed build, reopened TODO or later discovery does not block ordinary iterative build/run/UI. Malformed implementation history fails explicitly; existing acceptance artifacts cannot authorize the first attempt.
+This is a one-time ordering constraint: once an allowed attempt begins, a failed build, reopened TODO or later discovery does not block ordinary iterative build/run and native UI validation. Malformed implementation history fails explicitly.
 
 ## Target development
 
 `dev build` invokes released WinApp CLI with `run <project> --no-launch --json`. `dev run` uses `run <project> --detach --json`; `--debug-output` instead requests foreground runtime diagnostics. Build-selection options are forwarded as configuration, architecture, runtime, framework and explicit Name=Value properties.
 
-Build/run/UI stdout and stderr are saved under `.migration-evidence/development`. Build/run result parsing preserves real exit codes, structured-output errors and infrastructure failures. These diagnostic observations are not an application-equivalence verdict.
+Build/run stdout and stderr are saved under `.migration-evidence/development`. Result parsing preserves real exit codes, structured-output errors and infrastructure failures. A detached launch must return a positive process ID. These observations are diagnostics, not an application-equivalence verdict.
 
-A successful detached launch records both the OS PID and process start time. The record is signed with the existing Windows user key `WinAppMigration.StateClosure.v1` so existing development records remain usable. This is same-user tamper evidence, not an OS security boundary against arbitrary code running as that user.
+Only one development build/run can use a target at a time. Its lock is independent of the report/TODO transaction lock; status, implementation records and discoveries remain available while the external WinApp process runs.
 
-`dev ui` authenticates the launch record and requires a live matching process. Use unbound `list-windows` for discovery. Other operations require one explicit `-w/--window` owned by the launched process. A trusted Windows `PickerHost` under `SystemApps` is allowed only when its live owner chain reaches that process. Ownership is checked before and after the operation; closing a window/process can succeed, but later commands need a new live launch.
+Use released `winapp ui` directly for target inspection and interaction. Identify the target's windows from the PID returned by `dev run`, recheck after restart, and do not confuse unrelated app instances or PickerHost windows with the target. WinApp owns UI argument handling and automation; the migration product does not issue signed launch records or maintain window bindings.
 
-Window/output options accept separated, `=` and `:` forms, including `-w 42`, `--window=0x2a`, and `-o:path`. Alternative app/PID selectors, ambiguous window options and output paths outside the target are rejected. Screenshots require an explicit contained output; none are captured automatically.
+Save any explicitly requested screenshots or other validation output inside the target workspace. Nothing captures screenshots automatically. Refer to `winapp ui --help` for supported operations and selectors.
 
-The Skill hook denies raw WinApp build/run/UI and opaque/dynamic launchers in an active migration session, even after changing the shell working directory. Informational `--help` remains available. Use the development gateway for target operations; the hook itself does not establish correctness.
+The UWP-specific hook routes WinApp build/run through `uwp dev`, while allowing native WinApp UI and informational `--help`. With plugin data available it remembers an active migration session across directory changes. It has no declarative policy contract or general-purpose policy engine. It helps maintain workflow ordering; it is not a security sandbox or a correctness verifier.
 
 ## Review and handoff
 
-Report actual mechanical checks, build/run observations, repaired and remaining TODOs, and behavior that has not been validated. Semantic review of startup/resources, business behavior, lifecycle, timing, visuals and accessibility remains necessary. Neither implementation bookkeeping nor UI observations prove those obligations automatically.
+After the integrated build and launch, run `verify` and validate every TODO's completion conditions and discriminating tests. Select source review, targeted unit/integration tests, activation exercises, UI interaction or human validation according to the actual obligation. Record failures against their existing TODO, repair and repeat; do not stop at a successful build or a visible first window.
 
-Budgets, no-progress stopping and any independent application evaluation belong to the calling host. The migration product has no acceptance finalization, terminal disposition, canonical proof, source/UIA comparator or automatic screenshot/report-rendering step.
+Report actual mechanical checks, build/run observations, TODO repairs, checks performed with their outcomes, remaining failures and unverified behavior. Semantic review of startup/resources, business behavior, lifecycle, timing, visuals and accessibility remains necessary. Budgets, no-progress stopping and independent application evaluation belong to the calling host.

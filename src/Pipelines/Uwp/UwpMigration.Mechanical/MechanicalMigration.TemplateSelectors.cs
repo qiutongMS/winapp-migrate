@@ -17,9 +17,6 @@ public static partial class MechanicalMigration
             string targetRoot,
             MigrationReport report)
         {
-            var previousStatus = report.Todos
-                .FirstOrDefault(todo => todo.Id == "UWMIG014")
-                ?.Status;
             report.Todos.RemoveAll(todo => todo.Id == "UWMIG014");
 
             var findings = FindNullTemplateSelectorFindings(targetRoot);
@@ -28,7 +25,7 @@ public static partial class MechanicalMigration
                 return;
             }
 
-            report.Todos.Add(CreateNullTemplateSelectorTodo(findings, previousStatus));
+            report.Todos.Add(CreateNullTemplateSelectorTodo(findings));
         }
 
         private static List<NullTemplateSelectorFinding>

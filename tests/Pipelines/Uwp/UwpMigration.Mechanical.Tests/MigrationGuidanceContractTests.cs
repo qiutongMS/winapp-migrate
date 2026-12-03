@@ -75,19 +75,7 @@ public class MigrationGuidanceContractTests
                             }
                         ],
                         ForbiddenShortcuts = ["Do not guess the owner."],
-                        CompletionConditions = ["The behavior is verified."],
-                        CompletionChecks =
-                        [
-                            new()
-                            {
-                                Id = "test-check",
-                                Summary = "The state assertion passes.",
-                                VerificationKind = "surface-check",
-                                Target = "test-state",
-                                Expected = "passed",
-                                AssertionIds = ["target-reachable", "uia-structure-match"]
-                            }
-                        ]
+                        CompletionConditions = ["The behavior is verified."]
                     }
                 }
             ]
@@ -100,7 +88,7 @@ public class MigrationGuidanceContractTests
             json,
             MigrateJsonContext.Default.MigrationReport)!;
 
-        Assert.AreEqual("1.7", roundTripped.SchemaVersion);
+        Assert.AreEqual("2.0", roundTripped.SchemaVersion);
         var guidance = roundTripped.Todos.Single().Guidance!;
         Assert.AreEqual("test-reason", guidance.ReasonCode);
         Assert.AreEqual("test-fact", guidance.Facts.Single().Id);
@@ -125,96 +113,89 @@ public class MigrationGuidanceContractTests
         CollectionAssert.AreEqual(
             new[] { "The behavior is verified." },
             guidance.CompletionConditions);
-        Assert.AreEqual(
-            "surface-check",
-            guidance.CompletionChecks.Single().VerificationKind);
+        CollectionAssert.AreEqual(new[] { "Probe the owning window." }, guidance.Classification.DiscriminatingTests);
         Assert.AreEqual(
             "UWMIG999",
             roundTripped.Todos.Single().Id);
     }
 
     [TestMethod]
-    [DataRow("state-set")]
-    [DataRow("missing-checks")]
-    [DataRow("missing-check-ids")]
-    public void TodoContract_RejectsRetiredOrIncompleteCompletionProtocol(string mutation)
+    [DataRow("missing-conditions")]
+    [DataRow("empty-condition")]
+    [DataRow("missing-tests")]
+    [DataRow("empty-test")]
+    public void TodoContract_RequiresCompletionConditionsAndValidationSteps(string mutation)
     {
-        var todo = CurrentSurfaceTodo();
-        if (mutation == "state-set")
-        {
-            todo.Guidance!.CompletionChecks[0].VerificationKind = "state-set";
-            todo.Guidance.CompletionChecks[0].Target = "affectedStates";
-        }
-        if (mutation == "missing-checks")
-            todo.Guidance!.CompletionChecks.Clear();
-        if (mutation == "missing-check-ids")
-            todo.Guidance!.CompletionChecks[0].AssertionIds.Clear();
+        var todo = CurrentTodo();
+        if (mutation == "missing-conditions") todo.Guidance!.CompletionConditions.Clear();
+        if (mutation == "empty-condition") todo.Guidance!.CompletionConditions[0] = " ";
+        if (mutation == "missing-tests") todo.Guidance!.Classification!.DiscriminatingTests.Clear();
+        if (mutation == "empty-test") todo.Guidance!.Classification!.DiscriminatingTests[0] = " ";
 
         Assert.ThrowsExactly<InvalidDataException>(() =>
             MigrationTodoValidator.ValidatePersisted([todo]));
     }
 
     [TestMethod]
-    [DataRow("affectedStates")]
-    [DataRow("assertionIds")]
-    public void TodoContract_RejectsRetiredJsonNames(string property)
+    [DataRow("validation")]
+    [DataRow("affectedSurfaces")]
+    [DataRow("completionChecks")]
+    public void TodoContract_RejectsRetiredMachineContracts(string property)
     {
         var report = new MigrationReport
         {
             Source = new MigrationProject { Root = "source" },
             Target = new MigrationProject { Root = "target" },
-            Todos = [CurrentSurfaceTodo()]
+            Todos = [CurrentTodo()]
         };
         var node = JsonNode.Parse(JsonSerializer.Serialize(
             report, MigrateJsonContext.Default.MigrationReport))!;
-        if (property == "affectedStates")
+        if (property == "validation")
+            node[property] = new JsonObject();
+        else if (property == "affectedSurfaces")
             node["todos"]![0]![property] = new JsonArray("main");
         else
-            node["todos"]![0]!["guidance"]!["completionChecks"]![0]![property] =
-                new JsonArray("target-reachable");
+            node["todos"]![0]!["guidance"]![property] = new JsonArray();
         Assert.ThrowsExactly<JsonException>(() => JsonSerializer.Deserialize(
             node.ToJsonString(), MigrateJsonContext.Default.MigrationReport));
     }
 
-    private static MigrationTodo CurrentSurfaceTodo() => new()
+    private static MigrationTodo CurrentTodo() => new()
     {
         Id = "UWMIG-CURRENT",
         Category = "test",
         Priority = "required",
         Summary = "Preserve the main surface.",
         Reason = "The main surface is inventoried.",
-        AffectedStates = ["main"],
         Guidance = new MigrationRepairGuidance
         {
             ReasonCode = "test",
-            CompletionChecks =
-            [
-                new()
-                {
-                    Id = "main-parity",
-                    Summary = "The main surface preserves its tree.",
-                    VerificationKind = "surface-check",
-                    Target = "main",
-                    Expected = "passed",
-                    AssertionIds = ["target-reachable", "uia-structure-match"]
-                }
-            ]
+            CompletionConditions = ["The main page retains source selection and error behavior."],
+            Classification = new()
+            {
+                Status = "confirmed",
+                Summary = "The source main page owns the selected item.",
+                DiscriminatingTests = ["Select and clear items through the original event paths."]
+            }
         }
     };
 
     [TestMethod]
-    public async Task ReportStoreRejectsSchema16()
+    [DataRow("1.6")]
+    [DataRow("1.7")]
+    public async Task ReportStoreRejectsEarlierSchemas(string schema)
     {
         var path = Path.GetTempFileName();
         try
         {
             await File.WriteAllTextAsync(
                 path,
-                """
+                $$"""
                 {
-                  "schemaVersion": "1.6",
+                  "schemaVersion": "{{schema}}",
                   "source": { "root": "source" },
-                  "target": { "root": "target" }
+                  "target": { "root": "target" },
+                  "validation": { "statePlan": ".migration-evidence/state-plan.json" }
                 }
                 """);
 
@@ -225,7 +206,7 @@ public class MigrationGuidanceContractTests
 
             StringAssert.Contains(
                 error.Message,
-                "schemaVersion '1.6' is not supported");
+                $"schemaVersion '{schema}' is not supported");
         }
         finally
         {

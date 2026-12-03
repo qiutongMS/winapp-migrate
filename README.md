@@ -2,7 +2,7 @@
 
 WinApp Migrate moves C# UWP applications to WinUI 3 and the Windows App SDK. It provides an agent Skill, deterministic conversion, source-specific migration TODOs, and target development tools.
 
-The workflow is **mechanical conversion -> parallel first-pass TODO implementation -> integrated build/run -> implementation review and honest handoff**. The first target build/run is blocked until every current TODO has a completed implementation. Independent repairs use concurrent subagents with disjoint ownership when the host supports delegation; the parent integrates and records the first pass before the common build. The product does not perform machine acceptance, source/target UIA comparison, surface planning, or proof-based completion. An implementation label or successful build does not establish application equivalence.
+The workflow is **mechanical conversion -> parallel first-pass TODO implementation -> integrated build/run -> TODO validation and iterative repair -> honest handoff**. The first target build/run is blocked until every current TODO has a completed implementation. Independent repairs use concurrent subagents with disjoint ownership when the host supports delegation; the parent integrates and records the first pass before the common build. The agent then validates each TODO's completion conditions and source-specific scenarios. An implementation record or successful build does not establish application equivalence.
 
 ## How the system fits together
 
@@ -13,12 +13,12 @@ Agent + UWP Skill
 winapp-migrate CLI
        +--> mechanical conversion and verification --> target + report + TODOs
        +--> TODO status / record / discover ---------> implementation history
-       +--> development build / run / UI ------------> released WinApp CLI
-                                                            |
-                                                   diagnostics + live identity
+       +--> development build / run ----------------> released WinApp CLI
+
+Agent + TODO validation ----------------------------> released WinApp UI
 ```
 
-The Skill owns source understanding and semantic repairs. The mechanical engine inventories files, applies conservative C#/XAML transforms, accounts for project items, and reports remaining obligations. Development commands build and launch the target, save diagnostic output, and constrain UI operations to the recorded live process and its windows. Business, visual, lifecycle, accessibility, and other behavioral equivalence remain separately validated obligations.
+The mechanical engine inventories files, applies conservative C#/XAML transforms, accounts for project items, and reports remaining obligations. The workflow layer records TODO implementation and failures, checks the first-pass ordering, and forwards build/run to WinApp CLI with saved diagnostics. The Skill owns source understanding, semantic repairs, and TODO validation. UI automation uses WinApp CLI directly; migration does not duplicate its process/window automation.
 
 ## Commands
 
@@ -31,29 +31,33 @@ winapp-migrate uwp todo record "<target>" "<todo-id>" --outcome implemented --su
 winapp-migrate uwp todo discover --help
 winapp-migrate uwp dev build "<target>"
 winapp-migrate uwp dev run "<target>"
-winapp-migrate uwp dev ui "<target>" -- list-windows --json
-winapp-migrate uwp dev ui "<target>" -- inspect -w <target-hwnd> --json
+winapp ui list-windows --json
+winapp ui inspect -w <target-hwnd> --json
 ```
 
 `verify` checks mechanical inventory, known incompatible contracts, activation declarations, project-item decisions, and target-project ownership. It does not build the app or verify its behavior. `todo record` preserves implementation/failure history and reports `verificationStatus: not-assessed`; it cannot bypass mechanical verification.
 
 Before the first development build/run, implement and record all current TODOs, including recommended/optional items. `todo status` reports `pendingFirstPass` and `firstDevelopmentStartedAt`. Once the first allowed attempt begins, failures and newly discovered TODOs do not close this one-time gate; normal iterative debugging remains available. This tracks implementation order, not behavioral acceptance.
 
+After launch, identify the target's windows using the PID returned by `dev run`. Exercise each TODO's `completionConditions` and `classification.discriminatingTests`; use source review, targeted tests and native WinApp UI as appropriate. Record failures against their TODO, repair and repeat. Report checks that could not be completed instead of inferring success.
+
 ## Code map
 
 | Area | Entry point | Responsibility |
 |---|---|---|
 | Agent procedure | [Skill](plugins/winapp-migrate/skills/uwp-to-winapp/SKILL.md) | Source-preserving repair and explicit handoff |
-| Tool-use boundary | [Hook](plugins/winapp-migrate/com.github.copilot/hooks/README.md) | Keep target build/run/UI behind the development gateway |
+| Tool-use boundary | [Hook](plugins/winapp-migrate/com.github.copilot/hooks/README.md) | Route target build/run through the first-pass gate |
 | CLI | [Program.cs](src/WinAppMigration.Cli/Program.cs), [UwpCommand.cs](src/WinAppMigration.Cli/Pipelines/Uwp/UwpCommand.cs) | Register commands and invoke pipeline services |
 | Report contracts | [MigrationReport.cs](src/Pipelines/Uwp/UwpMigration.Contracts/MigrationReport.cs) | Inventory, declarations, project decisions, TODO guidance, mechanical verification |
 | Mechanical engine | [MechanicalMigration.cs](src/Pipelines/Uwp/UwpMigration.Mechanical/MechanicalMigration.cs) | Deterministic conversion and current target checks |
-| Mechanical commands | [UwpMechanicalService.cs](src/Pipelines/Uwp/UwpMigration.Enforcement/UwpMechanicalService.cs) | Locking, verification and explicit project-item decisions |
-| TODO bookkeeping | [TodoExecutionService.cs](src/Pipelines/Uwp/UwpMigration.Enforcement/TodoExecutionService.cs) | Implementation history, discoveries and unverified handoffs |
-| Target development | [UwpDevelopmentRunner.cs](src/Pipelines/Uwp/UwpMigration.Enforcement/UwpDevelopmentRunner.cs) | Build/run/UI diagnostics and live process ownership |
-| Runtime support | [EnforcementStore.cs](src/WinAppMigration.Enforcement/EnforcementStore.cs), [WindowOwnerResolver.cs](src/WinAppMigration.Enforcement/WindowOwnerResolver.cs) | Contained artifact paths, atomic writes, locks and Windows process/window identity |
+| Mechanical commands | [UwpMechanicalService.cs](src/Pipelines/Uwp/UwpMigration.Workflow/UwpMechanicalService.cs) | Verification and explicit project-item decisions |
+| TODO bookkeeping | [TodoExecutionService.cs](src/Pipelines/Uwp/UwpMigration.Workflow/TodoExecutionService.cs) | Implementation/failure history, discoveries and first-pass ordering |
+| Target development | [UwpDevelopmentRunner.cs](src/Pipelines/Uwp/UwpMigration.Workflow/UwpDevelopmentRunner.cs) | WinApp build/run and saved diagnostics |
+| Workspace I/O | [UwpWorkspaceStore.cs](src/Pipelines/Uwp/UwpMigration.Workflow/UwpWorkspaceStore.cs) | Atomic artifact writes using mechanical path checks and report locks |
 
-The `*.Enforcement` project names are retained to avoid unnecessary project/namespace churn; they now contain only support used by the migration and development commands, not an acceptance engine. Mechanical transforms and report contracts remain separate from this runtime support.
+There are four production projects: CLI, Contracts, Mechanical and Workflow. The workflow layer has no acceptance state machine, surface/check protocol, launch signatures, replay window bindings, or generic Skill policy engine. Build/run serialization is separate from the short report/TODO transaction lock, so bookkeeping remains available while WinApp is running.
+
+This branch uses report schema `2.0` and TODO history schema `4.0` at `.migration-evidence/todo-progress.json`. Older formats are not upgraded or silently reinterpreted. Use `create` with a fresh target; do not overwrite an existing repaired target, copy old history, or change schema numbers by hand.
 
 ## Build and test
 
@@ -70,10 +74,10 @@ The repository selects Microsoft.Testing.Platform in `global.json`; use `--solut
 
 ```powershell
 dotnet test --project tests\Pipelines\Uwp\UwpMigration.Mechanical.Tests\UwpMigration.Mechanical.Tests.csproj --configuration Release --no-restore --filter 'FullyQualifiedName~MigrateProjectItemDecisionTests'
-dotnet test --project tests\Pipelines\Uwp\UwpMigration.Enforcement.Tests\UwpMigration.Enforcement.Tests.csproj --configuration Release --no-restore --filter 'FullyQualifiedName~DevelopmentTests'
+dotnet test --project tests\Pipelines\Uwp\UwpMigration.Workflow.Tests\UwpMigration.Workflow.Tests.csproj --configuration Release --no-restore --filter 'FullyQualifiedName~DevelopmentTests'
 ```
 
-Mechanical tests cover transforms, inventory, project-item decisions, path safety and report integrity. Runtime tests cover bookkeeping, development diagnostics, process ownership, hooks and child-process handling. These are tool regressions, not evidence that a migrated application preserves every source behavior.
+Mechanical tests cover transforms, inventory, project-item decisions, path safety and report integrity. Workflow tests cover bookkeeping, first-pass ordering, development diagnostics, hooks and child-process handling. These are tool regressions, not evidence that a migrated application preserves every source behavior.
 
 ## Related tools
 

@@ -1,18 +1,9 @@
-# Skill execution contracts
+# UWP development ordering
 
-`guard-skill-execution.ps1` is a contract-driven `preToolUse` policy engine. It is independent of TODO bookkeeping and can be reused by another Skill by supplying a different schema `1.0` contract.
+`guard-development.ps1` is a UWP-specific `preToolUse` hook. It recognizes a schema `2.0` migration report and routes WinApp build/run through `winapp-migrate uwp dev`, where the first-pass TODO requirement is checked. Native `winapp ui` and informational `--help` remain available.
 
-A contract declares:
+When plugin data is available, an empty per-session marker remembers that the session entered a migration workspace, so changing directories does not drop the boundary. Concurrent hooks can open the same marker without a policy document, mutable session JSON or mutex. Non-migration sessions are unaffected.
 
-- how to recognize its active workspace from a marker and JSON requirements;
-- shell executable and verb combinations that must be denied;
-- opaque or dynamic process launchers that cannot be inspected safely.
+Opaque nested shell launchers and dynamic executable invocations remain denied in an active migration session; invoke literal tools directly. Malformed payloads and I/O failures produce an explicit stderr error and exit code 2. A normal policy denial returns a JSON reason with exit code zero.
 
-The UWP policy is `skills/uwp-to-winapp/skill-execution-contract.json`. Plugin `hooks.json` passes that file to the generic guard. The guard persists workspace identity per contract and session so changing the shell working directory cannot bypass the boundary.
-
-Use `uwp dev build/run/ui` for target repair and diagnostics with recorded process identity. The product has no machine-acceptance or source-comparison command family. Raw WinApp and opaque/dynamic launchers remain denied.
-
-Session identity is replaced atomically with overwrite support so concurrent tool hooks can share a session safely. Invalid payloads and internal write failures remain fail-closed and include a concrete stderr explanation; normal policy denial returns its reason with exit code zero.
-
-This layer constrains observable tool side effects; it does not prove that a model read or understood Skill prose. The calling host remains responsible for separately reviewing application correctness. A Skill that requires stronger isolation must also remove unrestricted mutation capabilities or run workers in a sandbox where only issued workspaces are writable.
-Concurrent session state access uses a bounded per-path mutex around reads and atomic writes. Contention does not relax policy checks; a timeout or state error remains fail-closed with its path and underlying error.
+This is workflow assistance, not a security sandbox: unrestricted code and file mutation are not isolated, and the hook does not prove that the agent read guidance or preserved application behavior.

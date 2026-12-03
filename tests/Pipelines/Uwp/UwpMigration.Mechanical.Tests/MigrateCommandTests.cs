@@ -186,28 +186,12 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         StringAssert.Contains(migrated, "Microsoft.UI.Xaml.Controls");
 
         using var report = await ReadReportAsync(target);
-        Assert.AreEqual("1.7", report.RootElement.GetProperty("schemaVersion").GetString());
+        Assert.AreEqual("2.0", report.RootElement.GetProperty("schemaVersion").GetString());
         Assert.AreEqual("mechanical-migration-complete", report.RootElement.GetProperty("status").GetString());
         Assert.IsTrue(report.RootElement.GetProperty("todos").GetArrayLength() >= 2);
         Assert.IsTrue(report.RootElement.GetProperty("todos").EnumerateArray()
-            .All(todo => todo.GetProperty("status").GetString() == "pending"));
-        var validation = report.RootElement.GetProperty("validation");
-        Assert.AreEqual(
-            ".migration-evidence/state-plan.json",
-            validation.GetProperty("statePlan").GetString());
-        Assert.AreEqual(
-            "not-run",
-            validation.GetProperty("sourceBaseline").GetProperty("status").GetString());
-        Assert.AreEqual(
-            ".migration-evidence/source",
-            validation.GetProperty("sourceBaseline").GetProperty("evidenceRoot").GetString());
-        Assert.AreEqual(
-            "not-run",
-            validation.GetProperty("targetReplay").GetProperty("status").GetString());
-        Assert.AreEqual(
-            ".migration-evidence/target",
-            validation.GetProperty("targetReplay").GetProperty("evidenceRoot").GetString());
-        Assert.AreEqual("unverified", validation.GetProperty("parityStatus").GetString());
+            .All(todo => !todo.TryGetProperty("status", out _)));
+        Assert.IsFalse(report.RootElement.TryGetProperty("validation", out _));
         var targetProjectGraph = report.RootElement
             .GetProperty("mechanicalVerification")
             .GetProperty("targetProjectGraph");
@@ -685,7 +669,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
 
     [TestMethod]
     [TestCategory("MigrationAcceptance")]
-    public async Task Verify_RefreshesMechanicalStateWithoutChangingBehavioralValidation()
+    public async Task Verify_RefreshesMechanicalStateWithoutChangingDependencyAnalysis()
     {
         var source = await CreateUwpSourceAsync("VerifyApp");
         await WriteAsync(source, "MainPage.xaml", "<Page />");
@@ -694,16 +678,8 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         var (migrateExit, migrateOutput) = await InvokeAsync(source, target);
         Assert.AreEqual(0, migrateExit, migrateOutput);
 
-        var reportPath = Path.Combine(target.FullName, "migration-report.json");
-        var reportNode = JsonNode.Parse(await File.ReadAllTextAsync(
-            reportPath,
-            TestContext.CancellationToken))!;
-        reportNode["validation"]!["sourceBaseline"]!["status"] = "captured";
-        reportNode["dependencyAnalysis"]!["status"] = "resolved";
-        await File.WriteAllTextAsync(
-            reportPath,
-            reportNode.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
-            TestContext.CancellationToken);
+        using var originalReport = await ReadReportAsync(target);
+        var originalDependencies = originalReport.RootElement.GetProperty("dependencyAnalysis").GetRawText();
         await WriteAsync(
             target,
             "AgentChange.cs",
@@ -716,18 +692,8 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         using (var failedReport = await ReadReportAsync(target))
         {
             Assert.AreEqual(
-                "captured",
-                failedReport.RootElement
-                    .GetProperty("validation")
-                    .GetProperty("sourceBaseline")
-                    .GetProperty("status")
-                    .GetString());
-            Assert.AreEqual(
-                "resolved",
-                failedReport.RootElement
-                    .GetProperty("dependencyAnalysis")
-                    .GetProperty("status")
-                    .GetString());
+                originalDependencies,
+                failedReport.RootElement.GetProperty("dependencyAnalysis").GetRawText());
             Assert.IsTrue(failedReport.RootElement.GetProperty("todos").EnumerateArray().Any(todo =>
                 todo.GetProperty("id").GetString() == "UWMIG011"));
         }
@@ -744,18 +710,8 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         Assert.IsFalse(passedReport.RootElement.GetProperty("todos").EnumerateArray().Any(todo =>
             todo.GetProperty("id").GetString() == "UWMIG011"));
         Assert.AreEqual(
-            "captured",
-            passedReport.RootElement
-                .GetProperty("validation")
-                .GetProperty("sourceBaseline")
-                .GetProperty("status")
-                .GetString());
-        Assert.AreEqual(
-            "resolved",
-            passedReport.RootElement
-                .GetProperty("dependencyAnalysis")
-                .GetProperty("status")
-                .GetString());
+            originalDependencies,
+            passedReport.RootElement.GetProperty("dependencyAnalysis").GetRawText());
     }
 
     [TestMethod]
@@ -1094,7 +1050,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
     }
 
     [TestMethod]
-    public async Task Migrate_ReportsSystemPickerFlowBeforeContractSealing()
+    public async Task Migrate_ReportsSystemPickerOwnershipAndBehaviorChecks()
     {
         var source = await CreateUwpSourceAsync("PickerApp");
         await WriteAsync(source, "MainPage.xaml.cs", """
@@ -1134,7 +1090,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
             .EnumerateArray()
             .Any(condition => condition.GetString()!
                 .Contains(
-                    "before seal-contract",
+                    "entry point opens the picker",
                     StringComparison.Ordinal)));
     }
 
@@ -1361,25 +1317,11 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
             .Single(item => item.GetProperty("id").GetString() == "UWMIG014");
         var firstGuidance = firstTodo.GetProperty("guidance").GetRawText();
         var firstLocations = firstTodo.GetProperty("locations").GetRawText();
-        var reportPath = Path.Combine(target.FullName, "migration-report.json");
-        var reportNode = JsonNode.Parse(await File.ReadAllTextAsync(
-            reportPath,
-            TestContext.CancellationToken))!;
-        reportNode["todos"]!.AsArray()
-            .Single(item => item!["id"]!.GetValue<string>() == "UWMIG014")![
-                "status"] = "accepted";
-        await File.WriteAllTextAsync(
-            reportPath,
-            reportNode.ToJsonString(
-                new JsonSerializerOptions { WriteIndented = true }),
-            TestContext.CancellationToken);
         var rollbackRoot = Path.Combine(
             target.FullName,
             ".migration-evidence",
-            "enforcement",
-            "work-items",
-            "packet",
-            "rollback");
+            "development",
+            "scratch");
         Directory.CreateDirectory(rollbackRoot);
         File.Copy(
             Path.Combine(target.FullName, "MainPage.xaml"),
@@ -1401,9 +1343,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
             .GetProperty("guidance").GetRawText());
         Assert.AreEqual(firstLocations, matchingTodos[0]
             .GetProperty("locations").GetRawText());
-        Assert.AreEqual(
-            "accepted",
-            matchingTodos[0].GetProperty("status").GetString());
+        Assert.IsFalse(matchingTodos[0].TryGetProperty("status", out _));
     }
 
     [TestMethod]

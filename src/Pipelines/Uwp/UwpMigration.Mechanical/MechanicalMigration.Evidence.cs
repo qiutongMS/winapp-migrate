@@ -50,18 +50,14 @@ public static partial class MechanicalMigration
 
         private static void RefreshUncertainNamespaceTextTodo(string root, MigrationReport report)
         {
-            var previous = report.Todos.FirstOrDefault(todo => todo.Id == "UWMIG019");
             report.Todos.RemoveAll(todo => todo.Id == "UWMIG019");
             var locations = new List<MigrationLocation>();
-            var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var file in EnumerateContainedVerificationFiles(root, out _, skipReparsePoints: true).Where(file => Path.GetExtension(file).ToLowerInvariant()
                 is ".cs" or ".json" or ".config" or ".resw"))
             {
                 if (Path.GetFileName(file).Equals("migration-report.json", StringComparison.OrdinalIgnoreCase)
                     || !TryReadInspectableText(file, out var text))
                     continue;
-                hashes[NormalizePath(Path.GetRelativePath(root, file))] =
-                    Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
                 if (file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
                 {
                     var mask = MaskCSharpNonCode(text);
@@ -75,14 +71,11 @@ public static partial class MechanicalMigration
             }
             if (locations.Count == 0)
                 return;
-            var fingerprint = string.Join("; ", locations.Select(location => location.Path).Distinct(StringComparer.OrdinalIgnoreCase)
-                .Order(StringComparer.Ordinal).Select(path => $"{path}:{hashes[path]}"));
-            report.Todos.Add(CreateUncertainNamespaceTextTodo(locations, fingerprint, previous));
+            report.Todos.Add(CreateUncertainNamespaceTextTodo(locations));
         }
 
         private static void RefreshUnresolvedApiIdentityTodo(string root, MigrationReport report)
         {
-            var previous = report.Todos.FirstOrDefault(todo => todo.Id == "UWMIG023");
             report.Todos.RemoveAll(todo => todo.Id == "UWMIG023");
             var roots = ReadCSharpRoots(root);
             var locations = new List<MigrationLocation>();
@@ -101,7 +94,7 @@ public static partial class MechanicalMigration
                 }
             if (locations.Count == 0)
                 return;
-            report.Todos.Add(CreateUnresolvedApiIdentityTodo(locations, previous?.Status));
+            report.Todos.Add(CreateUnresolvedApiIdentityTodo(locations));
         }
     }
 }

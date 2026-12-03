@@ -4,7 +4,7 @@
 using System.CommandLine;
 using System.CommandLine.Invocation;
 using UwpMigration.Contracts;
-using UwpMigration.Enforcement;
+using UwpMigration.Workflow;
 using UwpMigration.Mechanical;
 
 namespace WinAppMigration.Cli.Pipelines.Uwp;
@@ -22,7 +22,7 @@ internal sealed class MigrateVerifyCommand : Command
     };
 
     public MigrateVerifyCommand(IMsBuildProjectItemEvaluator msBuildProjectItemEvaluator)
-        : base("verify", $"Validate migration-report schema {MigrationReport.CurrentSchemaVersion}, then re-run namespace residual, activation declaration, project-item decision, and target-project ownership checks against the recorded migration inventory without modifying application source or behavioral validation.")
+        : base("verify", $"Validate migration-report schema {MigrationReport.CurrentSchemaVersion}, then re-run namespace residual, activation declaration, project-item decision, and target-project ownership checks against the recorded migration inventory without modifying application source or TODO implementation history.")
     {
         TargetArgument.AcceptExistingOnly();
         Arguments.Add(TargetArgument);

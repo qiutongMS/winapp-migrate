@@ -3,8 +3,8 @@
 
 using System.CommandLine;
 using System.Text.Json;
-using UwpMigration.Enforcement;
-using WinAppMigration.Enforcement;
+using UwpMigration.Workflow;
+using UwpMigration.Mechanical;
 
 namespace WinAppMigration.Cli.Pipelines.Uwp;
 
@@ -123,7 +123,6 @@ internal sealed class UwpTodoCommand : Command
                 "--evidence",
                 "Target-relative evidence that proves the missing migration obligation.");
             var locations = RepeatedOption("--location", "Affected target path.");
-            var affectedStates = RepeatedOption("--affected-surface", "Affected surface-plan ID.");
             var affectedFeatures = RepeatedOption("--affected-feature", "Affected feature ID.");
             var touchPaths = RepeatedOption("--touch-path", "Expected implementation path.");
             var conflictKeys = RepeatedOption(
@@ -139,7 +138,6 @@ internal sealed class UwpTodoCommand : Command
             Options.Add(signature);
             Options.Add(evidence);
             Options.Add(locations);
-            Options.Add(affectedStates);
             Options.Add(affectedFeatures);
             Options.Add(touchPaths);
             Options.Add(conflictKeys);
@@ -156,7 +154,6 @@ internal sealed class UwpTodoCommand : Command
                     result.GetValue(signature)!,
                     result.GetValue(evidence) ?? [],
                     result.GetValue(locations) ?? [],
-                    result.GetValue(affectedStates) ?? [],
                     result.GetValue(affectedFeatures) ?? [],
                     result.GetValue(touchPaths) ?? [],
                     result.GetValue(conflictKeys) ?? [],
@@ -211,7 +208,7 @@ internal sealed class UwpTodoCommand : Command
 
     private static void Write<T>(T value) =>
         Console.Out.WriteLine(
-            JsonSerializer.Serialize(value, EnforcementStore.JsonOptions));
+            JsonSerializer.Serialize(value, UwpWorkspaceStore.JsonOptions));
 
     private static async Task<int> InvokeGuardedAsync(
         Func<Task<int>> operation)
@@ -225,12 +222,12 @@ internal sealed class UwpTodoCommand : Command
             or InvalidDataException
             or IOException
             or UnauthorizedAccessException
-            or EnforcementLockTimeoutException)
+            or MigrationReportLockException)
         {
             Write(new
             {
                 schemaVersion = "1.0",
-                status = exception is EnforcementLockTimeoutException ? "enforcement-busy" : "error",
+                status = exception is MigrationReportLockException ? "workspace-busy" : "error",
                 error = exception.Message
             });
             return 1;
