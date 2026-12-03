@@ -11,9 +11,11 @@ internal static class TodoStatusService
     {
         var required = assessments.Where(assessment =>
             assessment.Todo.Priority.Equals("required", StringComparison.OrdinalIgnoreCase)).ToArray();
-        var pendingImplementation = required.Where(assessment =>
+        var pendingImplementation = assessments.Where(assessment =>
             assessment.ImplementationStatus == "pending").ToArray();
-        var current = pendingImplementation.FirstOrDefault() ??
+        var current = pendingImplementation.FirstOrDefault(assessment =>
+                assessment.Todo.Priority.Equals("required", StringComparison.OrdinalIgnoreCase)) ??
+            pendingImplementation.FirstOrDefault() ??
             required.FirstOrDefault();
         return new TodoStatusSummary
         {
@@ -21,13 +23,16 @@ internal static class TodoStatusService
             Todos = new MigrationTodoProgressSummary
             {
                 Required = required.Length,
-                PendingImplementation = pendingImplementation.Length,
+                PendingImplementation = required.Count(assessment => assessment.ImplementationStatus == "pending"),
                 Implemented = required.Count(assessment => assessment.ImplementationStatus == "implemented")
             },
             TotalAttempts = progress.Todos.Sum(todo => todo.Attempt),
+            PendingFirstPass = progress.FirstDevelopmentStartedAt is null ? pendingImplementation.Length : 0,
+            FirstDevelopmentStartedAt = progress.FirstDevelopmentStartedAt,
             CurrentAction = current?.NextCommand ?? TodoExecutionService.ImplementationReview,
-            NextCheckpoint = pendingImplementation.Length > 0 ? "Complete a round of TODO implementation using normal development tools." :
-                TodoExecutionService.ImplementationReview,
+            NextCheckpoint = pendingImplementation.Length == 0 ? TodoExecutionService.ImplementationReview :
+                progress.FirstDevelopmentStartedAt is null ? TodoExecutionService.FirstPassImplementation :
+                "Complete the remaining TODO implementation using normal development tools.",
             LatestFailureSignature = progress.Todos.SelectMany(todo => todo.Events)
                 .Where(item => !string.IsNullOrWhiteSpace(item.FailureSignature))
                 .MaxBy(item => item.RecordedAt)?.FailureSignature,

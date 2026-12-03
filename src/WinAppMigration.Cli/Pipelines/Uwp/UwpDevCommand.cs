@@ -11,7 +11,7 @@ namespace WinAppMigration.Cli.Pipelines.Uwp;
 internal sealed class UwpDevCommand : Command
 {
     internal UwpDevCommand(IEnforcementProcessRunner processRunner) :
-        base("dev", "Build, run and debug the target without acceptance prerequisites or verdicts.")
+        base("dev", "Build, run and debug after the first TODO implementation pass, without acceptance verdicts.")
     {
         foreach (var operation in new[] { "build", "run", "ui" })
             Subcommands.Add(CreateCommand(operation, processRunner));

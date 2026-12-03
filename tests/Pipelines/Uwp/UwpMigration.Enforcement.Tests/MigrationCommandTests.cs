@@ -29,6 +29,33 @@ public sealed class MigrationCommandTests
     }
 
     [TestMethod]
+    [DataRow("build", false)]
+    [DataRow("run", false)]
+    [DataRow("run", true)]
+    public async Task DevelopmentCommandRejectsIncompleteFirstPassWithoutInvokingWinApp(string operation, bool debugOutput)
+    {
+        using var fixture = await MigrationTestFixture.CreateAsync();
+        var process = new DevelopmentProcessRunner();
+        var command = new UwpDevCommand(process);
+        string[] arguments = debugOutput
+            ? [operation, fixture.Root.FullName, "--debug-output"]
+            : [operation, fixture.Root.FullName];
+        var original = Console.Out;
+        using var output = new StringWriter();
+        try
+        {
+            Console.SetOut(output);
+            var parsed = command.Parse(arguments);
+            Assert.AreEqual(1, await parsed.InvokeAsync(parsed.InvocationConfiguration, CancellationToken.None));
+        }
+        finally { Console.SetOut(original); }
+        using var document = JsonDocument.Parse(output.ToString());
+        Assert.AreEqual("error", document.RootElement.GetProperty("status").GetString());
+        StringAssert.Contains(document.RootElement.GetProperty("error").GetString(), "UWMIG014");
+        Assert.IsEmpty(process.Calls);
+    }
+
+    [TestMethod]
     [DataRow("status", false)]
     [DataRow("status", true)]
     [DataRow("record", false)]
@@ -59,6 +86,8 @@ public sealed class MigrationCommandTests
                 status.GetProperty("phase").GetString());
             Assert.AreEqual(implemented ? 1 : 0,
                 status.GetProperty("todoProgress").GetProperty("todos").GetProperty("implemented").GetInt32());
+            Assert.AreEqual(implemented ? 0 : 1,
+                status.GetProperty("todoProgress").GetProperty("pendingFirstPass").GetInt32());
             StringAssert.Contains(status.GetProperty("items")[0].GetProperty("showCommand").GetString()!,
                 "uwp todo show");
         }
@@ -151,6 +180,7 @@ public sealed class MigrationCommandTests
         Assert.IsFalse(actual.Keys.Any(key => key.Contains("humanValidationItems", StringComparison.Ordinal)));
         StringAssert.Contains(JsonSerializer.Deserialize<string>(actual["/currentAction"])!, "'DISC1'");
         Assert.AreEqual("59", actual["/todoProgress/todos/required"]);
+        Assert.AreEqual("60", actual["/todoProgress/pendingFirstPass"]);
         Assert.IsFalse(File.Exists(fixture.Path(EnforcementStore.TodoProgressPath)));
     }
 
