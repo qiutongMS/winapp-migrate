@@ -55,6 +55,7 @@ public sealed class UwpDevelopmentRunner(
             ? BuildDiagnosticArguments(project, options)
             : BuildRunArguments(project, options,
                 operation == "build" ? "--no-launch" : "--detach");
+        await TodoExecutionService.BeginDevelopmentAsync(files.Target, _time.GetUtcNow(), token);
         var raw = await processRunner.RunAsync(options.WinAppExecutable, files.Target, arguments, token);
         var parsed = WinAppRunResultParser.Parse(raw.Output);
         ProcessIdentity identity = default;

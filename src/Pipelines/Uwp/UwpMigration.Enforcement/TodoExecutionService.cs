@@ -9,6 +9,9 @@ namespace UwpMigration.Enforcement;
 
 public static class TodoExecutionService
 {
+    public const string FirstPassImplementation =
+        "Complete and record the first implementation pass for every migration TODO before the first uwp dev build/run. Parallelize disjoint source changes and integrate them first; do not mark unfinished work implemented.";
+
     public const string ImplementationReview =
         "Review source-preserving implementation with uwp dev build/run/ui and hand off unverified behavior. Implementation bookkeeping does not establish application equivalence.";
 
@@ -55,6 +58,21 @@ public static class TodoExecutionService
         return TodoStatusService.Build(assessments, context.Progress);
     }
 
+    internal static async Task BeginDevelopmentAsync(
+        DirectoryInfo target, DateTimeOffset startedAt, CancellationToken cancellationToken)
+    {
+        var context = await TodoExecutionProgressStore.LoadBookkeepingAsync(target, cancellationToken);
+        if (context.Progress.FirstDevelopmentStartedAt is not null)
+            return;
+        var pending = context.Report.Todos.Where(todo =>
+                !IsImplemented(todo, context.Progress.Todos.SingleOrDefault(item => item.TodoId == todo.Id)))
+            .Select(todo => todo.Id).ToArray();
+        if (pending.Length > 0)
+            throw new InvalidDataException($"{FirstPassImplementation} Pending TODOs: {string.Join(", ", pending)}.");
+        context.Progress.FirstDevelopmentStartedAt = startedAt;
+        await TodoExecutionProgressStore.SaveAsync(target, context.Progress, cancellationToken);
+    }
+
     public static async Task<TodoExecutionAssessment> RecordImplementationAsync(
         DirectoryInfo target,
         string todoId,
@@ -86,11 +104,8 @@ public static class TodoExecutionService
     private static TodoExecutionAssessment ImplementationAssessment(TodoExecutionContext context, MigrationTodo todo)
     {
         var progress = context.Progress.Todos.SingleOrDefault(item => item.TodoId == todo.Id);
-        var latest = progress?.Events.Where(item => item.Kind is Implementation or ApproachRejected)
-            .MaxBy(item => item.Sequence);
-        var implemented = latest is not null
-            ? latest.Kind == Implementation && latest.Outcome == "passed"
-            : TerminalStatuses.Contains(todo.Status);
+        var implemented = IsImplemented(todo, progress);
+        var firstPass = context.Progress.FirstDevelopmentStartedAt is null;
         return new()
         {
             Todo = todo,
@@ -103,9 +118,21 @@ public static class TodoExecutionService
             HumanValidationItems = OutOfScopeHandoffs(todo),
             NextOperation = implemented ? "review-implementation" : "record-implementation",
             NextCommand = implemented
-                ? ImplementationReview
-                : $"Implement TODO '{todo.Id}' and record its implementation result; use uwp dev for build/run/UI debugging."
+                ? firstPass && context.Report.Todos.Any(item =>
+                    !IsImplemented(item, context.Progress.Todos.SingleOrDefault(entry => entry.TodoId == item.Id)))
+                    ? FirstPassImplementation : ImplementationReview
+                : $"Implement TODO '{todo.Id}' and record its implementation result; " +
+                    (firstPass ? FirstPassImplementation : "use uwp dev for build/run/UI debugging.")
         };
+    }
+
+    private static bool IsImplemented(MigrationTodo todo, TodoExecutionProgress? progress)
+    {
+        var latest = progress?.Events.Where(item => item.Kind is Implementation or ApproachRejected)
+            .MaxBy(item => item.Sequence);
+        return latest is not null
+            ? latest.Kind == Implementation && latest.Outcome == "passed"
+            : TerminalStatuses.Contains(todo.Status);
     }
 
     public static async Task<MigrationTodo> DiscoverAsync(

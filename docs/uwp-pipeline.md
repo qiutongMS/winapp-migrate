@@ -58,13 +58,23 @@ Known incompatible contracts include `Window.Current`, UWP window/dispatcher API
 
 ## TODO implementation bookkeeping
 
-`todo status/record` read the current report and implementation history only. They do not load a surface plan, fingerprint the app or assess runtime evidence. Pending required implementation takes priority; when no required implementation remains, the next phase is `implementation-review`, not an acceptance gate.
+`todo status/record` read the current report and implementation history only. They do not load a surface plan, fingerprint the app or assess runtime evidence. Pending required implementation takes priority, followed by other pending TODOs; when no implementation remains, the next phase is `implementation-review`, not an acceptance gate.
 
 `record` accepts `implemented` or `failed`, retains concise summaries, failure signatures, retry notes and evidence paths, and reports `verificationStatus: not-assessed` with `verificationScope: implementation-bookkeeping`. Existing history survives target changes and TODOs leaving the current report. Legacy approach metadata remains readable and inert; it neither grants retry permission nor establishes success.
 
 `discover` adds a genuinely new migration obligation with category, origin, phase, signature, evidence and touch/conflict scope. Record ordinary compiler/runtime failures against the existing TODO rather than manufacturing a new obligation for each diagnostic. Declared strategies are non-exhaustive; the source contract determines the implementation.
 
-Report schema remains `1.7`, and TODO history remains schema `3.0` at `.migration-evidence/enforcement/todo-progress.json`. Existing report completion-check vocabulary and validation fields remain readable for report compatibility and repair guidance; they do not activate an acceptance engine. Old acceptance artifacts are neither consumed nor rewritten.
+Report schema remains `1.7`. TODO history uses schema `3.1` at `.migration-evidence/enforcement/todo-progress.json`, adding the optional `firstDevelopmentStartedAt` timestamp. Schema `3.0` remains readable and is upgraded on the next bookkeeping write without discarding history; earlier unsupported schemas still fail explicitly. Existing report completion-check vocabulary and validation fields remain readable for report compatibility and repair guidance; they do not activate an acceptance engine. Old acceptance artifacts are neither consumed nor rewritten.
+
+## First implementation pass
+
+Before the first target development build/run, complete and record the source implementation for every current TODO, regardless of priority. This includes genuinely new obligations discovered before that attempt. Source changes are not yet build/runtime verified: do not claim otherwise or mark incomplete work implemented merely to pass the gate. Human validation obligations remain separate.
+
+When the host supports delegation, execute independent first-pass repairs with concurrent subagents. Partition by disjoint touched files and conflict/shared-contract boundaries, assign overlapping TODOs to one owner, and keep shared project/resource/startup edits under one owner. Give each child its relevant guidance, explicit file ownership, shared interfaces, and a prohibition on target/library build, launch and UI operations. Children return code changes, covered obligations and blockers. The parent integrates every group, reviews the combined source, and records the completed implementations before the common build. Unsupported delegation or inseparable work uses one owner without bypassing the ordering.
+
+`todo status` exposes `pendingFirstPass`, counting pending current TODOs before development begins, and `firstDevelopmentStartedAt`. The first `dev build` or `dev run` checks the same implementation assessments under the workspace operation lock and reports pending TODO IDs without invoking WinApp if any remain. With no pending implementations, it persists `firstDevelopmentStartedAt` before invoking the first attempt. No separate approval or acceptance command is required.
+
+This is a one-time ordering constraint: once an allowed attempt begins, a failed build, reopened TODO or later discovery does not block ordinary iterative build/run/UI. Malformed implementation history fails explicitly; existing acceptance artifacts cannot authorize the first attempt.
 
 ## Target development
 

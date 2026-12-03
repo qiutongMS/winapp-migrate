@@ -10,13 +10,17 @@ namespace UwpMigration.Enforcement;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed class TodoExecutionProgressDocument
 {
-    public const string CurrentSchemaVersion = "3.0";
+    public const string CurrentSchemaVersion = "3.1";
 
     [JsonRequired, JsonPropertyName("schemaVersion")]
     public string SchemaVersion { get; set; } = CurrentSchemaVersion;
 
     [JsonRequired, JsonPropertyName("todos")]
     public List<TodoExecutionProgress> Todos { get; set; } = [];
+
+    [JsonPropertyName("firstDevelopmentStartedAt")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? FirstDevelopmentStartedAt { get; set; }
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -110,6 +114,12 @@ public sealed class TodoStatusSummary
 
     [JsonPropertyName("totalAttempts")]
     public int TotalAttempts { get; set; }
+
+    [JsonPropertyName("pendingFirstPass")]
+    public int PendingFirstPass { get; set; }
+
+    [JsonPropertyName("firstDevelopmentStartedAt")]
+    public DateTimeOffset? FirstDevelopmentStartedAt { get; set; }
 
     [JsonPropertyName("currentAction")]
     public required string CurrentAction { get; set; }

@@ -2,7 +2,7 @@
 
 WinApp Migrate moves C# UWP applications to WinUI 3 and the Windows App SDK. It provides an agent Skill, deterministic conversion, source-specific migration TODOs, and target development tools.
 
-The workflow is **mechanical conversion -> TODO repair -> implementation review and honest handoff**. The product does not perform machine acceptance, source/target UIA comparison, surface planning, or proof-based completion. An implementation label or successful build does not establish application equivalence.
+The workflow is **mechanical conversion -> parallel first-pass TODO implementation -> integrated build/run -> implementation review and honest handoff**. The first target build/run is blocked until every current TODO has a completed implementation. Independent repairs use concurrent subagents with disjoint ownership when the host supports delegation; the parent integrates and records the first pass before the common build. The product does not perform machine acceptance, source/target UIA comparison, surface planning, or proof-based completion. An implementation label or successful build does not establish application equivalence.
 
 ## How the system fits together
 
@@ -36,6 +36,8 @@ winapp-migrate uwp dev ui "<target>" -- inspect -w <target-hwnd> --json
 ```
 
 `verify` checks mechanical inventory, known incompatible contracts, activation declarations, project-item decisions, and target-project ownership. It does not build the app or verify its behavior. `todo record` preserves implementation/failure history and reports `verificationStatus: not-assessed`; it cannot bypass mechanical verification.
+
+Before the first development build/run, implement and record all current TODOs, including recommended/optional items. `todo status` reports `pendingFirstPass` and `firstDevelopmentStartedAt`. Once the first allowed attempt begins, failures and newly discovered TODOs do not close this one-time gate; normal iterative debugging remains available. This tracks implementation order, not behavioral acceptance.
 
 ## Code map
 

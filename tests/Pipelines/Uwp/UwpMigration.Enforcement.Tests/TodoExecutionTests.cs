@@ -80,6 +80,7 @@ public sealed class TodoExecutionTests
         var (document, error) = await EnforcementStore.TryLoadAsync<TodoExecutionProgressDocument>(
             fixture.Root, EnforcementStore.TodoProgressPath);
         Assert.IsNull(error);
+        Assert.AreEqual(TodoExecutionProgressDocument.CurrentSchemaVersion, document!.SchemaVersion);
         var progress = document!.Todos.Single();
         Assert.AreEqual("preserve-template", progress.CurrentApproachKey);
         Assert.AreEqual("Retain the source item presentation.", progress.CurrentApproachRationale);
