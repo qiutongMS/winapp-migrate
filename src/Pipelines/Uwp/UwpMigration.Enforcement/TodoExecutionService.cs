@@ -55,6 +55,16 @@ public static class TodoExecutionService
         return TodoStatusService.Build(assessments, context.Progress);
     }
 
+    public static async Task<TodoExecutionAssessment> ShowAsync(
+        DirectoryInfo target, string todoId, CancellationToken cancellationToken = default)
+    {
+        RequireText(todoId, nameof(todoId));
+        target = UwpWorkspaceStore.ResolveTarget(target);
+        await using var operationLock = await EnforcementStore.AcquireLockAsync(target, cancellationToken);
+        var context = await TodoExecutionProgressStore.LoadBookkeepingAsync(target, cancellationToken);
+        return ImplementationAssessment(context, FindTodo(context.Report, todoId));
+    }
+
     public static async Task<TodoExecutionAssessment> RecordImplementationAsync(
         DirectoryInfo target,
         string todoId,

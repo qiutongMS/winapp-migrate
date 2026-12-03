@@ -120,8 +120,26 @@ public sealed class TodoStatusSummary
     [JsonPropertyName("latestFailureSignature")]
     public string? LatestFailureSignature { get; set; }
 
-    [JsonPropertyName("humanValidationItems")]
-    public List<HumanValidationItem> HumanValidationItems { get; set; } = [];
+    [JsonPropertyName("items")]
+    public List<TodoIndexItem> Items { get; set; } = [];
+}
+
+public sealed class TodoIndexItem
+{
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    [JsonPropertyName("summary")]
+    public required string Summary { get; init; }
+
+    [JsonPropertyName("priority")]
+    public required string Priority { get; init; }
+
+    [JsonPropertyName("implementationStatus")]
+    public required string ImplementationStatus { get; init; }
+
+    [JsonPropertyName("locationCount")]
+    public int LocationCount { get; init; }
 }
 
 public sealed class MigrationTodoProgressSummary

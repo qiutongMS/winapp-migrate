@@ -16,7 +16,8 @@ Development resolves WinApp CLI from `--winapp`, `WINAPP_MIGRATE_WINAPP_PATH`, o
 winapp-migrate uwp create <source> --output <target>
 winapp-migrate uwp verify <target> [--target-project <relative-project-path>]
 winapp-migrate uwp decide-project-item <target> <item> <strategy> <rationale>
-winapp-migrate uwp todo status <target>
+winapp-migrate uwp todo status <target> [--cursor <cursor>]
+winapp-migrate uwp todo show <target> <todo-id> [--cursor <cursor>]
 winapp-migrate uwp todo record <target> <todo-id> --outcome <implemented|failed> --summary <text>
 winapp-migrate uwp todo discover <target> <todo-id> --category <category> --priority <priority> --summary <text> --reason <text> --phase <phase> --signature <signature> --evidence <path>
 winapp-migrate uwp dev build <target>
@@ -58,9 +59,15 @@ Known incompatible contracts include `Window.Current`, UWP window/dispatcher API
 
 ## TODO implementation bookkeeping
 
-`todo status/record` read the current report and implementation history only. They do not load a surface plan, fingerprint the app or assess runtime evidence. Pending required implementation takes priority; when no required implementation remains, the next phase is `implementation-review`, not an acceptance gate.
+`todo status/show/record` read the current report and implementation history only. They do not load a surface plan, fingerprint the app or assess runtime evidence. Pending required implementation takes priority; when no required implementation remains, the next phase is `implementation-review`, not an acceptance gate.
 
-`record` accepts `implemented` or `failed`, retains concise summaries, failure signatures, retry notes and evidence paths, and reports `verificationStatus: not-assessed` with `verificationScope: implementation-bookkeeping`. Existing history survives target changes and TODOs leaving the current report. Legacy approach metadata remains readable and inert; it neither grants retry permission nor establishes success.
+`status` returns counts and a compact index of every current TODO, including its ID, summary, priority, implementation status, location count and `showCommand`. It does not duplicate each TODO's guidance or human-validation handoff. `show` returns the original TODO, including all guidance fields, with its implementation history and unverified handoffs. Neither operation marks guidance as read or authorizes implementation.
+
+`status` and `show` use a versioned JSON page envelope with `entries`, `contentVersion`, `offset`, `hasMore`, and, when needed, `nextCursor` and `nextCommand`. Each output is at most 8192 UTF-8 bytes including its trailing newline. Read one page per tool invocation and follow `nextCommand` until `hasMore` is false; a loop that prints multiple pages in one shell response can exceed the host's output limit despite each CLI page being bounded. Entries contain an original JSON Pointer `path` and its `value`; the empty path addresses the whole document. Large objects/arrays are divided into child entries without dropping fields. A string too large for one entry is delivered as ordered `text` parts at the same path with UTF-16 `textOffset` and total `textLength`; concatenate the parts without interpreting them as new facts. Empty collections, nulls and original text remain intact. Offsets count entries, not TODOs.
+
+Continuation cursors bind to the exact displayed content version, including implementation history. If that content changes during reading, the command rejects the stale cursor explicitly; restart that read without `--cursor` rather than mixing versions. This pagination changes CLI display only, not report or history schemas. Continuation and per-item commands use PowerShell single-quoted arguments.
+
+`record` accepts `implemented` or `failed`, retains concise summaries, failure signatures, retry notes and evidence paths, and reports `verificationStatus: not-assessed` with `verificationScope: implementation-bookkeeping`. Its response is a compact acknowledgement with the TODO ID, implementation status, attempt, next operation and `showCommand`; use `show` to read guidance/history instead of repeating them on every record. Existing history survives target changes and TODOs leaving the current report. Legacy approach metadata remains readable and inert; it neither grants retry permission nor establishes success.
 
 `discover` adds a genuinely new migration obligation with category, origin, phase, signature, evidence and touch/conflict scope. Record ordinary compiler/runtime failures against the existing TODO rather than manufacturing a new obligation for each diagnostic. Declared strategies are non-exhaustive; the source contract determines the implementation.
 

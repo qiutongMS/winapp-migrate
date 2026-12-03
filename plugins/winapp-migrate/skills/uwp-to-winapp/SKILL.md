@@ -43,10 +43,11 @@ Use `decide-project-item` for report-declared project-item decisions.
 
 ## 2. Implement migration TODOs
 
-Start from the report's detection facts, candidate strategies, risks, forbidden shortcuts, and completion checks. Strategies are non-exhaustive; choose a source-preserving implementation rather than forcing a suggested approach.
+Start with the TODO index, then use each relevant item's `showCommand` to read its original detection facts, candidate strategies, risks, forbidden shortcuts, and completion checks. Strategies are non-exhaustive; choose a source-preserving implementation rather than forcing a suggested approach.
 
 ```powershell
 winapp-migrate uwp todo status "<target>"
+winapp-migrate uwp todo show "<target>" "<todo-id>"
 winapp-migrate uwp dev build "<target>"
 winapp-migrate uwp dev run "<target>"
 winapp-migrate uwp dev ui "<target>" -- list-windows --json
@@ -54,13 +55,15 @@ winapp-migrate uwp dev ui "<target>" -- inspect -w <target-hwnd> --json
 winapp-migrate uwp todo record "<target>" "<todo-id>" --outcome implemented --summary "<change>" --evidence "<path>"
 ```
 
+`status` and `show` return bounded JSON pages. Read one page per tool invocation and follow `nextCommand` while `hasMore` is true; do not loop through or concatenate multiple pages in one shell response, which can exceed the host's output limit again. A preview or the first page is not the complete guidance. Entries identify original JSON paths; oversized strings continue as `text` parts with UTF-16 `textOffset` and `textLength`. If a cursor becomes stale after report/history changes, restart that read without `--cursor`. Do not dump the entire report to retrieve TODO guidance.
+
 Use `dev run --debug-output` for foreground runtime diagnostics. Development commands use normal builds and live launch/window ownership. They save diagnostic logs without canonical proofs, automatic screenshots, comparison reports, or acceptance progress.
 
 `todo status` and `todo record` read implementation bookkeeping only: `verificationStatus: not-assessed` is not a pass or a failed verification. Preserve consumed behavior and repair all currently known implementation work before the final implementation review. Record actual failures against the existing TODO; `todo discover` is for a genuinely new migration obligation, not each compiler diagnostic. Missing app-owned implementation is unfinished work, not an external blocker.
 
 Do not create a surface plan, bind TODO surfaces, or collect canonical receipts. Implementation labels do not prove behavior; review it separately and report unverified obligations.
 
-If delegating, partition work by disjoint touch/conflict sets, give overlapping work one owner, and integrate changes before the common build and replay.
+If delegating, partition work by disjoint touch/conflict sets, give overlapping work one owner, and give each delegate the relevant TODO IDs and `showCommand` entries so it can read all related guidance pages. Integrate changes before the common build and replay.
 
 ## 3. Review and report implementation
 

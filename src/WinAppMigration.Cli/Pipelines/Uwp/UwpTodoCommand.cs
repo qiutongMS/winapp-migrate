@@ -16,6 +16,7 @@ internal sealed class UwpTodoCommand : Command
             "Assess implementation progress, preserve failure/evidence history, and record discovered migration work.")
     {
         Subcommands.Add(new StatusCommand());
+        Subcommands.Add(new ShowCommand());
         Subcommands.Add(new RecordCommand());
         Subcommands.Add(new DiscoverCommand());
     }
@@ -28,19 +29,57 @@ internal sealed class UwpTodoCommand : Command
                 "Emit lightweight implementation bookkeeping and pending work without running acceptance checks.")
         {
             var target = TargetArgument();
+            var cursor = CursorOption();
             Arguments.Add(target);
+            Options.Add(cursor);
             SetAction((result, token) => InvokeGuardedAsync(async () =>
             {
                 var targetValue = result.GetValue(target)!;
                 var todos = await TodoExecutionService.StatusAsync(targetValue, token);
-                Write(new
+                var command = UwpTodoOutput.Command("status", targetValue);
+                var items = todos.Items.Select(item => new
                 {
-                    schemaVersion = "1.0",
-                    generatedAt = DateTimeOffset.UtcNow,
-                    todos.Phase,
-                    todoProgress = todos,
-                    currentAction = todos.CurrentAction
-                });
+                    id = item.Id,
+                    summary = item.Summary,
+                    priority = item.Priority,
+                    implementationStatus = item.ImplementationStatus,
+                    locationCount = item.LocationCount,
+                    showCommand = UwpTodoOutput.Command("show", targetValue, item.Id)
+                }).ToArray();
+                Console.Out.WriteLine(UwpTodoOutput.Page(new
+                {
+                    phase = todos.Phase,
+                    todoProgress = new { todos = todos.Todos, totalAttempts = todos.TotalAttempts },
+                    latestFailureSignature = todos.LatestFailureSignature,
+                    nextCheckpoint = todos.NextCheckpoint,
+                    currentAction = items.FirstOrDefault(item => item.priority.Equals("required", StringComparison.OrdinalIgnoreCase)
+                        && item.implementationStatus == "pending")?.showCommand
+                        ?? todos.CurrentAction,
+                    items
+                }, command, result.GetValue(cursor)));
+                return 0;
+            }));
+        }
+    }
+
+    private sealed class ShowCommand : Command
+    {
+        internal ShowCommand()
+            : base("show", "Read a TODO's original guidance, implementation history, and unverified handoffs in bounded pages.")
+        {
+            var target = TargetArgument();
+            var todoId = TodoIdArgument();
+            var cursor = CursorOption();
+            Arguments.Add(target);
+            Arguments.Add(todoId);
+            Options.Add(cursor);
+            SetAction((result, token) => InvokeGuardedAsync(async () =>
+            {
+                var targetValue = result.GetValue(target)!;
+                var id = result.GetValue(todoId)!;
+                var assessment = await TodoExecutionService.ShowAsync(targetValue, id, token);
+                Console.Out.WriteLine(UwpTodoOutput.Page(
+                    assessment, UwpTodoOutput.Command("show", targetValue, id), result.GetValue(cursor)));
                 return 0;
             }));
         }
@@ -91,7 +130,17 @@ internal sealed class UwpTodoCommand : Command
                         result.GetValue(retryCondition),
                         result.GetValue(evidence) ?? [],
                         token);
-                Write(assessment);
+                Write(new
+                {
+                    schemaVersion = "1.0",
+                    todoId = assessment.Todo.Id,
+                    implementationStatus = assessment.ImplementationStatus,
+                    verificationStatus = assessment.VerificationStatus,
+                    verificationScope = assessment.VerificationScope,
+                    attempt = assessment.Attempt,
+                    nextOperation = assessment.NextOperation,
+                    showCommand = UwpTodoOutput.Command("show", result.GetValue(target)!, assessment.Todo.Id)
+                });
                 return 0;
             }));
         }
@@ -171,6 +220,12 @@ internal sealed class UwpTodoCommand : Command
         new("target")
         {
             Description = "Migrated target directory containing migration-report.json."
+        };
+
+    private static Option<string?> CursorOption() =>
+        new("--cursor")
+        {
+            Description = "Continuation cursor from the preceding page. Restart without it if TODO content changes."
         };
 
     private static Argument<string> TodoIdArgument() =>

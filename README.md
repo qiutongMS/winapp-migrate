@@ -12,7 +12,7 @@ Agent + UWP Skill
        v
 winapp-migrate CLI
        +--> mechanical conversion and verification --> target + report + TODOs
-       +--> TODO status / record / discover ---------> implementation history
+       +--> TODO status / show / record / discover --> guidance + implementation history
        +--> development build / run / UI ------------> released WinApp CLI
                                                             |
                                                    diagnostics + live identity
@@ -27,6 +27,7 @@ winapp-migrate uwp create "<source-project-directory>" --output "<target>"
 winapp-migrate uwp verify "<target>"
 winapp-migrate uwp decide-project-item "<target>" "<item>" "<strategy>" "<rationale>"
 winapp-migrate uwp todo status "<target>"
+winapp-migrate uwp todo show "<target>" "<todo-id>"
 winapp-migrate uwp todo record "<target>" "<todo-id>" --outcome implemented --summary "<change>"
 winapp-migrate uwp todo discover --help
 winapp-migrate uwp dev build "<target>"
@@ -36,6 +37,8 @@ winapp-migrate uwp dev ui "<target>" -- inspect -w <target-hwnd> --json
 ```
 
 `verify` checks mechanical inventory, known incompatible contracts, activation declarations, project-item decisions, and target-project ownership. It does not build the app or verify its behavior. `todo record` preserves implementation/failure history and reports `verificationStatus: not-assessed`; it cannot bypass mechanical verification.
+
+`todo status` provides a compact index with per-item `showCommand` entries. `todo show` reads original guidance and history without changing them. Both return bounded pages: follow `nextCommand` until `hasMore` is false instead of printing the whole report. See the [TODO output format](docs/uwp-pipeline.md#todo-implementation-bookkeeping).
 
 ## Code map
 

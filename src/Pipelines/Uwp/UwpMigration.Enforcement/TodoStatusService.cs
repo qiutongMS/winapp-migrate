@@ -13,7 +13,6 @@ internal static class TodoStatusService
             assessment.Todo.Priority.Equals("required", StringComparison.OrdinalIgnoreCase)).ToArray();
         var pendingImplementation = required.Where(assessment =>
             assessment.ImplementationStatus == "pending").ToArray();
-        var handoffs = required.SelectMany(assessment => assessment.HumanValidationItems).ToList();
         var current = pendingImplementation.FirstOrDefault() ??
             required.FirstOrDefault();
         return new TodoStatusSummary
@@ -32,7 +31,14 @@ internal static class TodoStatusService
             LatestFailureSignature = progress.Todos.SelectMany(todo => todo.Events)
                 .Where(item => !string.IsNullOrWhiteSpace(item.FailureSignature))
                 .MaxBy(item => item.RecordedAt)?.FailureSignature,
-            HumanValidationItems = handoffs
+            Items = assessments.Select(assessment => new TodoIndexItem
+            {
+                Id = assessment.Todo.Id,
+                Summary = assessment.Todo.Summary,
+                Priority = assessment.Todo.Priority,
+                ImplementationStatus = assessment.ImplementationStatus,
+                LocationCount = assessment.Todo.Locations.Count
+            }).ToList()
         };
     }
 }
