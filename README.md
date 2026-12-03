@@ -59,6 +59,10 @@ There are four production projects: CLI, Contracts, Mechanical and Workflow. The
 
 This branch uses report schema `2.0` and TODO history schema `4.0` at `.migration-evidence/todo-progress.json`. Older formats are not upgraded or silently reinterpreted. Use `create` with a fresh target; do not overwrite an existing repaired target, copy old history, or change schema numbers by hand.
 
+## Isolated TODO guideline benchmarks
+
+This branch also provides a separate `winapp-migrate-benchmark` plugin with the explicitly selected `todo-repair` agent for already migrated fixtures. It repairs only the supplied TODO group, then uses the existing development tools and fixed checks. See [the benchmark input contract](docs/todo-repair-benchmark.md). Cases are supplied by the caller; this is not another product migration workflow.
+
 ## Build and test
 
 Use Windows, the .NET 10 SDK, PowerShell 7, and released WinApp CLI v0.8.0 or later. Building migrated applications additionally requires their selected Windows SDK and Windows App SDK prerequisites. See [the pipeline reference](docs/uwp-pipeline.md).

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "winapp-migrate-benchmark",
+  "version": "0.1.0",
+  "description": "Explicitly selected, repair-only agents for isolated UWP migration TODO guideline benchmarks. Contains no full migration Skill.",
+  "author": {
+    "name": "qiutongMS",
+    "url": "https://github.com/qiutongMS/winapp-migrate"
+  },
+  "repository": "https://github.com/qiutongMS/winapp-migrate",
+  "license": "MIT",
+  "extensions": {
+    "com.github.copilot": {
+      "agents": "./com.github.copilot/agents"
+    }
+  }
+}
