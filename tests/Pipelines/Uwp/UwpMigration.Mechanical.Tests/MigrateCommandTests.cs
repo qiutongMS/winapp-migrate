@@ -581,7 +581,25 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         }
         Assert.AreEqual(code, await ReadAsync(source, "MainPage.xaml.cs"));
         StringAssert.Contains(guidance.GetProperty("forbiddenShortcuts").ToString(), "synchronous");
+        StringAssert.Contains(guidance.GetProperty("forbiddenShortcuts").ToString(), "AddHostObjectToScript registration");
         StringAssert.Contains(guidance.GetProperty("completionConditions").ToString(), "UIA reachability");
+        StringAssert.Contains(guidance.GetProperty("completionConditions").ToString(), "unverified handoff");
+        var browserStrategy = guidance.GetProperty("candidateStrategies").EnumerateArray()
+            .Single(strategy => strategy.GetProperty("id").GetString() == "port-browser-backed-control");
+        StringAssert.Contains(browserStrategy.GetProperty("preconditions").ToString(), "not required for unrelated dependencies");
+        var browserActions = string.Join(" ", browserStrategy.GetProperty("actions").EnumerateArray()
+            .Select(action => action.GetString()));
+        StringAssert.Contains(browserActions, "GetTypeInfo/GetIDsOfNames/Invoke");
+        StringAssert.Contains(browserActions, "DISPID_VALUE (0)");
+        StringAssert.Contains(browserActions, "not a universal COM fix");
+        StringAssert.Contains(browserActions, "before the host callback returns");
+        StringAssert.Contains(browserActions, "instead of overwriting an earlier handler's decision");
+        StringAssert.Contains(browserActions, "fresh build output");
+        StringAssert.Contains(browserActions, "browser default actions");
+        var review = guidance.GetProperty("completionChecks").EnumerateArray()
+            .Single(check => check.GetProperty("id").GetString() == "dependency-contract-review");
+        Assert.AreEqual("dependency-contract-review", review.GetProperty("verificationKind").GetString());
+        StringAssert.Contains(review.GetProperty("expected").GetString(), "behavior not exercised");
     }
 
     [TestMethod]

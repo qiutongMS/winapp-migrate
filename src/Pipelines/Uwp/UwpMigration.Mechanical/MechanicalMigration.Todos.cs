@@ -464,12 +464,14 @@ public static partial class MechanicalMigration
                             Preconditions = ["Source inspection confirms a browser-backed control and identifies its actual app-facing consumers; this route is not required for unrelated dependencies."],
                             Actions =
                             [
-                                "Preserve the real runtime assets and their packaged/deployed paths. For WinUI WebView2, await EnsureCoreWebView2Async on the owning UI thread before configuring navigation or messaging; do not block that thread with Result or Wait. See https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/webview2.",
+                                "Preserve the real runtime assets and resolve their packaged/deployed paths from the selected project's fresh build output. Confirm the deployed files match that output, not leftovers from an earlier deployment. For WinUI WebView2, await EnsureCoreWebView2Async on the owning UI thread before configuring navigation or messaging; do not block that thread with Result or Wait. See https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/webview2.",
                                 "Trace source-to-control and control-to-source text/state changes, provider registration, completion/hover callbacks, and error propagation where consumed. Preserve ordering, awaited results and loop prevention rather than implementing only matching type signatures.",
                                 "If JavaScript interop is needed, distinguish the selected .NET and WinRT projection routes; do not assume their host-object APIs are interchangeable. See https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/winrt-from-js. An asynchronous message round trip cannot directly implement a source callback that synchronously returns Handled or a cancellation result.",
-                                "Scope initialization and event subscriptions to the live control/document. Detach handlers and reject stale callbacks on close/replacement; exercise edit-to-preview, reverse updates, callbacks, and close/reopen without duplicate events or an endless loading state."
+                                "For .NET objects exposed as raw IDispatch hosts, test named-member lookup and invocation from the real page under the selected .NET and WebView2 runtime. ComVisible, DispId and successful AddHostObjectToScript registration do not establish GetTypeInfo/GetIDsOfNames/Invoke compatibility. Prefer a supported projection or a bridge exercised in that target environment; a callable default member using DISPID_VALUE (0) requires matching managed and JavaScript contracts and is not a universal COM fix.",
+                                "For consumed synchronous callbacks, preserve the combined Handled/cancellation result instead of overwriting an earlier handler's decision. Do not re-enter WebView2, synchronously wait for script, or perform work requiring nested native message processing before the host callback returns; queue that work on the owning UI dispatcher.",
+                                "Scope initialization and event subscriptions to the live control/document. Detach handlers and reject stale callbacks on close/replacement; exercise edit-to-preview, reverse updates, callbacks, and close/reopen without duplicate events or an endless loading state. Drive real keyboard/editor input through the page into the managed consumer and check callback results and browser default actions, not only initialization."
                             ],
-                            Risks = ["A navigated WebView or a visible editor shell can still lack initialized content, bidirectional state, callbacks or correct teardown."]
+                            Risks = ["A navigated WebView or a registered host object can still fail named-member discovery on first input; a visible editor shell does not prove bidirectional state, callbacks, default actions, deployed assets or correct teardown."]
                         }
                     ],
                     ForbiddenShortcuts =
@@ -478,13 +480,16 @@ public static partial class MechanicalMigration
                         "Do not substitute a similarly named package without comparing the consumed contract.",
                         "Do not keep target project references to source-checkout or machine-specific paths.",
                         "Do not replace a real dependency with an empty editor, no-op provider or type-shaped shim.",
-                        "Do not silently replace synchronous cancellation or return semantics with fire-and-forget asynchronous messages."
+                        "Do not silently replace synchronous cancellation or return semantics with fire-and-forget asynchronous messages.",
+                        "Do not treat ComVisible/IDispatch declarations, successful AddHostObjectToScript registration, or a WebView ready event as proof that JavaScript can invoke the bridge.",
+                        "Do not swallow a bridge error, return fabricated success, or remove a consumed callback merely to keep the application running."
                     ],
                     CompletionConditions =
                     [
                         "Every source package and project reference has a recorded target compatibility decision.",
                         "Every consumed dependency contract is implemented by the selected target dependency, adapter, port, or equivalent.",
                         "Exercise affected binding directions, awaited results, callbacks, errors and close/reopen lifetimes against the source contract. Build success and UIA reachability alone do not prove these behaviors; record untested behavior explicitly.",
+                        "For browser-backed ports, record real-page input reaching the managed consumer, synchronous handled/cancellation results and browser default actions where consumed, and evidence that deployed runtime assets match the selected fresh build output. Behavior not exercised remains an explicit unverified handoff.",
                         "The target project graph is contained and the analyzer-enabled build succeeds."
                     ],
                     CompletionChecks =
@@ -497,7 +502,7 @@ public static partial class MechanicalMigration
                             VerificationKind = "dependency-contract-review",
                             Target = "dependencyAnalysis",
                             Expected =
-                                "The selected target dependency, adapter, or port preserves consumed members, events, errors, and ownership behavior; source declarations remain unchanged."
+                                "The selected target dependency, adapter, or port preserves consumed members, events, errors, and ownership behavior; source declarations remain unchanged. For browser-backed ports, review real-page bridge invocation, handled/default-action results and fresh build/deployment asset provenance; explicitly hand off behavior not exercised."
                         },
                         new()
                         {
