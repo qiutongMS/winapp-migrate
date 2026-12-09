@@ -9,7 +9,7 @@ Preserve the application; do not redesign it. Keep every page, control, resource
 
 Use `winapp-migrate uwp` for conversion, TODO bookkeeping, and development. Machine acceptance, surface binding, and source/UIA comparison are not part of this product. Do not invoke raw `winapp run`, `winapp build`, or `winapp ui`. The tool owns report facts and development process identity; the agent owns source understanding and target implementation. Keep app-specific adapters in the migrated solution, not in the migration tools.
 
-The order is **mechanical conversion -> TODO repair -> implementation review and honest handoff**. Ordinary repair/build/run/UI work must not wait for a surface plan, proof binding, source baseline, or acceptance checkpoint.
+The order is **mechanical conversion -> parallel first-pass TODO implementation -> integrated build/run -> implementation review and honest handoff**. Complete the first implementation pass for every current TODO before any target build or launch. This is an implementation-order constraint, not a surface plan, proof binding, source baseline, or acceptance checkpoint.
 
 Normal development observations do not prove app equivalence. Behavioral, pixel, lifecycle, restoration, timing, pointer-input, accessibility-quality, and business-logic equivalence remain separate validation obligations, not permission to omit implementation.
 
@@ -41,32 +41,43 @@ winapp-migrate uwp verify "<target>"
 
 Use `decide-project-item` for report-declared project-item decisions.
 
-## 2. Implement migration TODOs
+## 2. Complete the first TODO implementation pass
 
-Start with the TODO index, then use each relevant item's `showCommand` to read its original detection facts, candidate strategies, risks, forbidden shortcuts, and completion checks. Strategies are non-exhaustive; choose a source-preserving implementation rather than forcing a suggested approach.
+Start with the TODO index, then use each relevant item's `showCommand` to read its original detection facts, candidate strategies, risks, forbidden shortcuts, and completion checks before implementing its repair. Strategies are non-exhaustive; choose a source-preserving implementation rather than forcing a suggested approach. Do not build the target or its libraries to discover the initial repair scope.
 
 ```powershell
 winapp-migrate uwp todo status "<target>"
 winapp-migrate uwp todo show "<target>" "<todo-id>"
-winapp-migrate uwp dev build "<target>"
-winapp-migrate uwp dev run "<target>"
-winapp-migrate uwp dev ui "<target>" -- list-windows --json
-winapp-migrate uwp dev ui "<target>" -- inspect -w <target-hwnd> --json
-winapp-migrate uwp todo record "<target>" "<todo-id>" --outcome implemented --summary "<change>" --evidence "<path>"
 ```
 
 `status` and `show` return bounded JSON pages. Read one page per tool invocation and follow `nextCommand` while `hasMore` is true; do not loop through or concatenate multiple pages in one shell response, which can exceed the host's output limit again. A preview or the first page is not the complete guidance. Entries identify original JSON paths; oversized strings continue as `text` parts with UTF-16 `textOffset` and `textLength`. If a cursor becomes stale after report/history changes, restart that read without `--cursor`. Do not dump the entire report to retrieve TODO guidance.
 
-Use `dev run --debug-output` for foreground runtime diagnostics. Development commands use normal builds and live launch/window ownership. They save diagnostic logs without canonical proofs, automatic screenshots, comparison reports, or acceptance progress.
+Use multiple subagents concurrently for independent first-pass repair groups when the host supports delegation. Partition by disjoint file/touch/conflict sets, not one agent per TODO: overlapping TODOs and shared contracts must have one owner. Give every child its TODO IDs, owned files, shared interface decisions, and `showCommand` entries for all related guidance pages. Explicitly prohibit target/library build, launch, or UI operations during this pass. Keep shared project/resource/startup edits under one owner, and do independent parent-owned work while children run. If the host cannot delegate or no groups can safely run independently, keep the same first-pass-before-build order with one owner.
 
-`todo status` and `todo record` read implementation bookkeeping only: `verificationStatus: not-assessed` is not a pass or a failed verification. Preserve consumed behavior and repair all currently known implementation work before the final implementation review. Record actual failures against the existing TODO; `todo discover` is for a genuinely new migration obligation, not each compiler diagnostic. Missing app-owned implementation is unfinished work, not an external blocker.
+Children return actual source changes, covered TODO IDs, remaining blockers, and unverified obligations; they must not claim build/runtime success without running it. Wait for all first-pass work, integrate it, review cross-file contracts, and record only the implementations actually completed. Resolve unfinished app-owned work before building; do not mark it implemented just to open the gate.
 
-Do not create a surface plan, bind TODO surfaces, or collect canonical receipts. Implementation labels do not prove behavior; review it separately and report unverified obligations.
+```powershell
+winapp-migrate uwp todo record "<target>" "<todo-id>" --outcome implemented --summary "<source change; not yet build/runtime verified>" --evidence "<source-path>"
+winapp-migrate uwp todo status "<target>"
+```
 
-If delegating, partition work by disjoint touch/conflict sets, give overlapping work one owner, and give each delegate the relevant TODO IDs and `showCommand` entries so it can read all related guidance pages. Integrate changes before the common build and replay.
+The first `dev build` or `dev run`, including `--debug-output`, is blocked until every current TODO is implemented, including recommended/optional items and obligations discovered before that attempt. `pendingFirstPass: 0` means the implementation-order prerequisite is satisfied, not that the app is correct. Parents should own integration and final bookkeeping rather than letting children declare the shared target ready.
 
-## 3. Review and report implementation
+`todo status` and `todo record` read implementation bookkeeping only: `verificationStatus: not-assessed` is not a pass or a failed verification. Do not create a surface plan, bind TODO surfaces, or collect canonical receipts.
 
-Keep the normal development build/run/UI path available while resolving the remaining TODOs. If useful, request a target screenshot explicitly with `dev ui -- screenshot -w <target-hwnd> --output ".migration-evidence\development\target.png"`. It remains diagnostic evidence, not a canonical acceptance receipt.
+## 3. Build, debug, review and report implementation
+
+After integrating and recording the entire first pass, run the common build, then launch and inspect the app.
+
+```powershell
+winapp-migrate uwp dev build "<target>"
+winapp-migrate uwp dev run "<target>"
+winapp-migrate uwp dev ui "<target>" -- list-windows --json
+winapp-migrate uwp dev ui "<target>" -- inspect -w <target-hwnd> --json
+```
+
+Once the first allowed build/run attempt begins, normal iterative build/run/UI remains available even if it fails or later work reopens TODOs. Record actual failures against the existing TODO, repair them, and rebuild; `todo discover` is for a genuinely new migration obligation, not each compiler diagnostic. Preserve consumed behavior and finish known implementation work before the final review.
+
+Use `dev run --debug-output` for foreground runtime diagnostics. Development commands save diagnostic logs without canonical proofs, automatic screenshots, comparison reports, or acceptance progress. If useful, request a target screenshot explicitly with `dev ui -- screenshot -w <target-hwnd> --output ".migration-evidence\development\target.png"`. It remains diagnostic evidence, not a canonical acceptance receipt.
 
 Report actual build/launch results, preserved source behavior, remaining TODOs, and unverified behavioral obligations. `todo record --outcome implemented` records implementation bookkeeping only. Do not invent a surface plan, rewrite pending verification as verified, or claim machine completion. Budget and no-progress stopping belong to the host.

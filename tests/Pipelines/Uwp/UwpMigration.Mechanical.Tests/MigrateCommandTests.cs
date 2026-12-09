@@ -1896,12 +1896,18 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         var todos = report.RootElement.GetProperty("todos").EnumerateArray().ToArray();
         var guidance = todos.Single(todo => todo.GetProperty("id").GetString() == "UWMIG004")
             .GetProperty("guidance");
-        var investigations = guidance.GetProperty("classification").GetProperty("discriminatingTests").ToString();
-        StringAssert.Contains(investigations, "caller-owned activation payloads and the originating COM apartment alive until the target consumes them");
+        var investigations = string.Join(" ", guidance.GetProperty("classification").GetProperty("discriminatingTests")
+            .EnumerateArray().Select(test => test.GetString()));
+        StringAssert.Contains(investigations, "follow the selected API's payload ownership/marshaling contract");
+        StringAssert.Contains(investigations, "caller-owned activation payloads and the originating COM apartment alive only where that contract requires their continued lifetime");
+        StringAssert.Contains(investigations, "Do not require extra caller/apartment keepalive after a completed copied/serialized handoff that no longer depends on caller-owned objects");
         StringAssert.Contains(investigations, "launcher acceptance is not target handling");
+        StringAssert.Contains(investigations, "verify target consumption separately");
         StringAssert.Contains(investigations, "validation prerequisite, not an application repair or evidence that a source baseline passed");
-        var completion = guidance.GetProperty("completionConditions").ToString();
+        var completion = string.Join(" ", guidance.GetProperty("completionConditions").EnumerateArray()
+            .Select(condition => condition.GetString()));
         StringAssert.Contains(completion, "Observed source-required cold/warm entry payloads");
+        StringAssert.Contains(completion, "caller-owned payload/apartment lifetimes only where required by the selected API's payload ownership/marshaling contract");
         StringAssert.Contains(completion, "Where asynchronous initialization exists, fast close during initialization");
         StringAssert.Contains(completion, "Where a native picker contract exists, verify picker cancellation/reactivation");
         StringAssert.Contains(completion, "Where native activation/deactivation/picker/share callback contracts exist");
@@ -1910,7 +1916,10 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         var review = guidance.GetProperty("completionChecks").EnumerateArray()
             .Single(check => check.GetProperty("id").GetString() == "source-startup-contract-review");
         StringAssert.Contains(review.GetProperty("summary").GetString(),
-            "caller-owned payloads and the originating COM apartment to remain alive until target consumption");
+            "follows the selected API's payload ownership/marshaling contract");
+        StringAssert.Contains(review.GetProperty("summary").GetString(),
+            "caller-owned payloads and the originating COM apartment alive only where required by that contract");
+        StringAssert.Contains(review.GetProperty("summary").GetString(), "launcher acceptance alone is insufficient");
 
         var browser = todos.Single(todo => todo.GetProperty("id").GetString() == "UWMIG003")
             .GetProperty("guidance").GetProperty("candidateStrategies").EnumerateArray()

@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using System.Text.Json.Nodes;
+using UwpMigration.Contracts;
 using WinAppMigration.Enforcement;
 
 namespace UwpMigration.Enforcement.Tests;
@@ -12,9 +13,117 @@ public sealed class DevelopmentTests
     private static EnforcementProcessResult LaunchSuccess() => new(0, """{"ProcessId":4242}""", "");
 
     [TestMethod]
+    [DataRow("build", false, "required")]
+    [DataRow("run", false, "required")]
+    [DataRow("run", true, "required")]
+    [DataRow("build", false, "recommended")]
+    [DataRow("build", false, "optional")]
+    public async Task FirstDevelopmentRequiresEveryTodoImplementation(string operation, bool debugOutput, string priority)
+    {
+        using var fixture = await MigrationTestFixture.CreateAsync();
+        var report = await fixture.LoadReportAsync();
+        report.Todos.Single().Priority = priority;
+        await fixture.SaveReportAsync(report);
+        var process = new DevelopmentProcessRunner(LaunchSuccess());
+        var runner = new UwpDevelopmentRunner(process, TestWindowOwnerResolver.Shared);
+        Task<DevelopmentResult> InvokeAsync() => operation == "build"
+            ? runner.BuildAsync(fixture.Root, new())
+            : runner.RunAsync(fixture.Root, new(), debugOutput);
+
+        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(InvokeAsync);
+        StringAssert.Contains(error.Message, "UWMIG014");
+        Assert.IsEmpty(process.Calls);
+        Assert.IsFalse(File.Exists(fixture.Path(EnforcementStore.TodoProgressPath)));
+        var pending = await TodoExecutionService.StatusAsync(fixture.Root);
+        Assert.AreEqual(1, pending.PendingFirstPass);
+        Assert.AreEqual("implementation", pending.Phase);
+        StringAssert.Contains(pending.CurrentAction, "before the first");
+
+        await TodoExecutionService.RecordImplementationAsync(
+            fixture.Root, "UWMIG014", "failed", "Source implementation is still incomplete.");
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(InvokeAsync);
+        Assert.IsEmpty(process.Calls);
+        await CompleteFirstPassAsync(fixture);
+        Assert.IsTrue((await InvokeAsync()).Success);
+        Assert.HasCount(1, process.Calls);
+        var ready = await TodoExecutionService.StatusAsync(fixture.Root);
+        Assert.AreEqual(0, ready.PendingFirstPass);
+        Assert.IsNotNull(ready.FirstDevelopmentStartedAt);
+    }
+
+    [TestMethod]
+    public async Task NewlyDiscoveredTodoBeforeFirstDevelopmentMustAlsoBeImplemented()
+    {
+        using var fixture = await MigrationTestFixture.CreateAsync();
+        await CompleteFirstPassAsync(fixture);
+        await DiscoverImplementationAsync(fixture);
+        var process = new DevelopmentProcessRunner(new EnforcementProcessResult(0, "{}", ""));
+        var runner = new UwpDevelopmentRunner(process, TestWindowOwnerResolver.Shared);
+        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            runner.BuildAsync(fixture.Root, new()));
+        StringAssert.Contains(error.Message, "DISC001");
+        Assert.IsEmpty(process.Calls);
+        await TodoExecutionService.RecordImplementationAsync(
+            fixture.Root, "DISC001", "implemented", "Preserved the discovered callback.");
+        Assert.IsTrue((await runner.BuildAsync(fixture.Root, new())).Success);
+    }
+
+    [TestMethod]
+    public async Task FailedFirstBuildStillAllowsFurtherDevelopmentWithReopenedAndNewTodos()
+    {
+        using var fixture = await MigrationTestFixture.CreateAsync();
+        await CompleteFirstPassAsync(fixture);
+        var process = new DevelopmentProcessRunner(
+            new(1, """{"Error":"Compilation failed."}""", ""), new(0, "{}", ""), LaunchSuccess());
+        Assert.IsFalse((await new UwpDevelopmentRunner(process, TestWindowOwnerResolver.Shared)
+            .BuildAsync(fixture.Root, new())).Success);
+        var started = (await TodoExecutionService.StatusAsync(fixture.Root)).FirstDevelopmentStartedAt;
+        Assert.IsNotNull(started);
+        await TodoExecutionService.RecordImplementationAsync(
+            fixture.Root, "UWMIG014", "failed", "Compilation exposed an incomplete type contract.");
+        await DiscoverImplementationAsync(fixture);
+        var runner = new UwpDevelopmentRunner(process, TestWindowOwnerResolver.Shared);
+        Assert.IsTrue((await runner.BuildAsync(fixture.Root, new())).Success);
+        Assert.IsTrue((await runner.RunAsync(fixture.Root, new())).Success);
+        var status = await TodoExecutionService.StatusAsync(fixture.Root);
+        Assert.AreEqual(2, status.Todos.PendingImplementation);
+        Assert.AreEqual(0, status.PendingFirstPass);
+        Assert.AreEqual(started, status.FirstDevelopmentStartedAt);
+        Assert.HasCount(3, process.Calls);
+    }
+
+    [TestMethod]
+    public async Task MalformedTodoProgressDoesNotAuthorizeFirstDevelopment()
+    {
+        using var fixture = await MigrationTestFixture.CreateAsync();
+        await EnforcementStore.WriteTextAtomicAsync(fixture.Root, EnforcementStore.TodoProgressPath, "{");
+        var process = new DevelopmentProcessRunner(new EnforcementProcessResult(0, "{}", ""));
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            new UwpDevelopmentRunner(process).BuildAsync(fixture.Root, new()));
+        Assert.IsEmpty(process.Calls);
+        Assert.AreEqual("{", await File.ReadAllTextAsync(fixture.Path(EnforcementStore.TodoProgressPath)));
+    }
+
+    [TestMethod]
+    public async Task InvalidBuildOptionsDoNotReleaseFirstPassForLaterDiscoveries()
+    {
+        using var fixture = await MigrationTestFixture.CreateAsync();
+        await CompleteFirstPassAsync(fixture);
+        var process = new DevelopmentProcessRunner(new EnforcementProcessResult(0, "{}", ""));
+        var runner = new UwpDevelopmentRunner(process, TestWindowOwnerResolver.Shared);
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() =>
+            runner.BuildAsync(fixture.Root, new() { Properties = ["MissingEquals"] }));
+        Assert.IsNull((await TodoExecutionService.StatusAsync(fixture.Root)).FirstDevelopmentStartedAt);
+        await DiscoverImplementationAsync(fixture);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => runner.BuildAsync(fixture.Root, new()));
+        Assert.IsEmpty(process.Calls);
+    }
+
+    [TestMethod]
     public async Task DevelopmentDoesNotReadOrModifyAcceptanceState()
     {
         using var fixture = await MigrationTestFixture.CreateAsync();
+        await CompleteFirstPassAsync(fixture);
         const string progress = ".migration-evidence/enforcement/progress.json";
         await EnforcementStore.WriteTextAtomicAsync(fixture.Root, progress, "{");
         var process = new DevelopmentProcessRunner(new(0, "{}", ""), LaunchSuccess(), new(0, "{}", ""));
@@ -34,6 +143,7 @@ public sealed class DevelopmentTests
     public async Task DevelopmentForwardsBuildSelectionAndDebugModeWithoutAcceptanceFlags()
     {
         using var fixture = await MigrationTestFixture.CreateAsync();
+        await CompleteFirstPassAsync(fixture);
         var process = new DevelopmentProcessRunner(new(0, "{}", ""), LaunchSuccess(), new(0, "debug output", ""));
         var runner = new UwpDevelopmentRunner(process, TestWindowOwnerResolver.Shared);
         var options = new DevelopmentOptions
@@ -68,6 +178,7 @@ public sealed class DevelopmentTests
     public async Task DevelopmentRejectsSelectorAndOutputOverrides(string argument)
     {
         using var fixture = await MigrationTestFixture.CreateAsync();
+        await CompleteFirstPassAsync(fixture);
         var process = new DevelopmentProcessRunner(LaunchSuccess());
         var runner = new UwpDevelopmentRunner(process, TestWindowOwnerResolver.Shared);
         await runner.RunAsync(fixture.Root, new());
@@ -80,6 +191,7 @@ public sealed class DevelopmentTests
     public async Task DevelopmentRejectsReusedPidAndForeignWindow()
     {
         using var fixture = await MigrationTestFixture.CreateAsync();
+        await CompleteFirstPassAsync(fixture);
         var process = new DevelopmentProcessRunner(LaunchSuccess());
         await new UwpDevelopmentRunner(process, TestWindowOwnerResolver.Shared).RunAsync(fixture.Root, new());
         var foreign = new UwpDevelopmentRunner(process, new TestWindowOwnerResolver(999));
@@ -96,6 +208,7 @@ public sealed class DevelopmentTests
     public async Task DevelopmentRejectsTamperedLaunchRecord()
     {
         using var fixture = await MigrationTestFixture.CreateAsync();
+        await CompleteFirstPassAsync(fixture);
         var process = new DevelopmentProcessRunner(LaunchSuccess());
         var runner = new UwpDevelopmentRunner(process, TestWindowOwnerResolver.Shared);
         await runner.RunAsync(fixture.Root, new());
@@ -115,6 +228,7 @@ public sealed class DevelopmentTests
     public async Task DevelopmentAllowsOwnedWindowAndUnboundDiscovery(string command, string option, string value)
     {
         using var fixture = await MigrationTestFixture.CreateAsync();
+        await CompleteFirstPassAsync(fixture);
         var process = new DevelopmentProcessRunner(LaunchSuccess(), new(0, "{}", ""));
         var runner = new UwpDevelopmentRunner(process, TestWindowOwnerResolver.Shared);
         await runner.RunAsync(fixture.Root, new());
@@ -126,6 +240,7 @@ public sealed class DevelopmentTests
     public async Task DevelopmentAllowsClosingItsProcessButRejectsLaterUi()
     {
         using var fixture = await MigrationTestFixture.CreateAsync();
+        await CompleteFirstPassAsync(fixture);
         var process = new DevelopmentProcessRunner(LaunchSuccess(), new(0, """{"success":true}""", ""));
         var resolver = new DevelopmentLifetimeResolver(() => process.Calls.Count < 2);
         var runner = new UwpDevelopmentRunner(process, resolver);
@@ -143,6 +258,7 @@ public sealed class DevelopmentTests
     public async Task DevelopmentAllowsOnlyTrustedPickerHostOwnedByItsLaunch(bool trusted, bool owned)
     {
         using var fixture = await MigrationTestFixture.CreateAsync();
+        await CompleteFirstPassAsync(fixture);
         var process = new DevelopmentProcessRunner(LaunchSuccess(), new(0, "{}", ""));
         var runner = new UwpDevelopmentRunner(process, new PickerOwnerResolver(trusted, owned));
         await runner.RunAsync(fixture.Root, new());
@@ -155,6 +271,15 @@ public sealed class DevelopmentTests
             Assert.HasCount(1, process.Calls);
         }
     }
+
+    private static Task<TodoExecutionAssessment> CompleteFirstPassAsync(MigrationTestFixture fixture) =>
+        TodoExecutionService.RecordImplementationAsync(
+            fixture.Root, "UWMIG014", "implemented", "Preserved the source selection implementation.");
+
+    private static Task<MigrationTodo> DiscoverImplementationAsync(MigrationTestFixture fixture) =>
+        TodoExecutionService.DiscoverAsync(
+            fixture.Root, "DISC001", "dispatcher", "required", "Preserve callback dispatch.",
+            "The source callback needs desktop UI dispatch.", "implementation", "callback-dispatch", ["MainPage.xaml"]);
 
     private sealed class PickerOwnerResolver(bool trusted, bool owned) : IWindowOwnerResolver, IWindowRelationshipResolver
     {

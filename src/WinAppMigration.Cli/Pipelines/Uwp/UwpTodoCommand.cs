@@ -49,11 +49,18 @@ internal sealed class UwpTodoCommand : Command
                 Console.Out.WriteLine(UwpTodoOutput.Page(new
                 {
                     phase = todos.Phase,
-                    todoProgress = new { todos = todos.Todos, totalAttempts = todos.TotalAttempts },
+                    todoProgress = new
+                    {
+                        todos = todos.Todos,
+                        totalAttempts = todos.TotalAttempts,
+                        pendingFirstPass = todos.PendingFirstPass,
+                        firstDevelopmentStartedAt = todos.FirstDevelopmentStartedAt
+                    },
                     latestFailureSignature = todos.LatestFailureSignature,
                     nextCheckpoint = todos.NextCheckpoint,
                     currentAction = items.FirstOrDefault(item => item.priority.Equals("required", StringComparison.OrdinalIgnoreCase)
                         && item.implementationStatus == "pending")?.showCommand
+                        ?? items.FirstOrDefault(item => item.implementationStatus == "pending")?.showCommand
                         ?? todos.CurrentAction,
                     items
                 }, command, result.GetValue(cursor)));
