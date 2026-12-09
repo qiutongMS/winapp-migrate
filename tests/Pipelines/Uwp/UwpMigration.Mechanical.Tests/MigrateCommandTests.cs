@@ -105,6 +105,15 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         return (target, exitCode, output);
     }
 
+    private async Task<JsonDocument> MigrateStartupReportAsync(string name)
+    {
+        var source = await CreateUwpSourceAsync(name);
+        await WriteAsync(source, "App.xaml.cs", "class UwpApp { }");
+        var (target, exit, output) = await MigrateAsync(source, $"{name}-output", name);
+        Assert.AreEqual(0, exit, output);
+        return await ReadReportAsync(target);
+    }
+
     [TestMethod]
     public void MigrationCommands_AdvertiseCurrentReportSchema()
     {
@@ -1816,6 +1825,102 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         using var report = await ReadReportAsync(target);
         Assert.IsTrue(report.RootElement.GetProperty("todos").EnumerateArray()
             .Any(todo => todo.GetProperty("category").GetString() == "app-resources"));
+    }
+
+    [TestMethod]
+    public async Task Migrate_StartupGuidanceConditionsInitializationAndNativeCallbackRepairs()
+    {
+        using var report = await MigrateStartupReportAsync("StartupLifetimes");
+        var todos = report.RootElement.GetProperty("todos").EnumerateArray().ToArray();
+        var guidance = todos.Single(todo => todo.GetProperty("id").GetString() == "UWMIG004")
+            .GetProperty("guidance");
+        StringAssert.Contains(guidance.GetProperty("classification").GetProperty("summary").GetString(),
+            "conditional investigations, not detected application defects");
+        var strategies = guidance.GetProperty("candidateStrategies").EnumerateArray().ToArray();
+        var initialization = strategies.Single(strategy =>
+            strategy.GetProperty("id").GetString() == "coordinate-initialization-teardown");
+        StringAssert.Contains(initialization.GetProperty("preconditions").ToString(), "The source consumes asynchronous");
+        var initializationActions = string.Join(" ", initialization.GetProperty("actions").EnumerateArray()
+            .Select(action => action.GetString()));
+        StringAssert.Contains(initializationActions, "actual consumed readiness signals and provider registration callbacks");
+        StringAssert.Contains(initializationActions, "cancellation tokens, subscriptions and owning document/editor/window");
+        StringAssert.Contains(initializationActions, "cancel/drain appropriate owner-bound work before destroying its HWND");
+        StringAssert.Contains(initializationActions, "persist source-required document/session state before disposing document/editor owners");
+        StringAssert.Contains(initializationActions, "only after actual permanent teardown is established; preserve other errors");
+
+        var callbacks = strategies.Single(strategy =>
+            strategy.GetProperty("id").GetString() == "respect-native-callback-context");
+        StringAssert.Contains(callbacks.GetProperty("preconditions").ToString(),
+            "non-reentrant in synchronous input/COM callback contexts");
+        var callbackActions = string.Join(" ", callbacks.GetProperty("actions").EnumerateArray()
+            .Select(action => action.GetString()));
+        StringAssert.Contains(callbackActions, "logging session recreation, persistence and browser/native COM");
+        StringAssert.Contains(callbackActions, "Where that context requires deferral, use the owning window's queue");
+        StringAssert.Contains(callbackActions, "ordering, awaited completion and errors");
+        StringAssert.Contains(callbackActions, "enqueue rejection and closing/closed-owner guards both before scheduling and when the callback runs");
+        StringAssert.Contains(callbackActions, "UWMIG005 dispatch, UWMIG007 window ownership and UWMIG016 picker investigations where present");
+        var forbidden = guidance.GetProperty("forbiddenShortcuts").ToString();
+        StringAssert.Contains(forbidden, "Do not prescribe Task.Yield as a universal");
+        StringAssert.Contains(forbidden, "swallow arbitrary initialization/native callback exceptions");
+        StringAssert.Contains(forbidden, "Do not equate temporary deactivation, unload or picker cancellation with permanent");
+        StringAssert.Contains(forbidden, "Do not require all Activated callbacks or all COM calls to be deferred");
+        Assert.IsFalse(todos.Any(todo => todo.GetProperty("id").GetString() is "UWMIG005" or "UWMIG007" or "UWMIG016"));
+    }
+
+    [TestMethod]
+    public async Task Migrate_StartupGuidancePreservesSourceRestoreBoundaries()
+    {
+        using var report = await MigrateStartupReportAsync("StartupRestore");
+        var guidance = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG004").GetProperty("guidance");
+        var restore = guidance.GetProperty("candidateStrategies").EnumerateArray()
+            .Single(strategy => strategy.GetProperty("id").GetString() == "preserve-session-restore-contract");
+        StringAssert.Contains(restore.GetProperty("preconditions").ToString(), "A source persistence/restore contract exists");
+        var actions = string.Join(" ", restore.GetProperty("actions").EnumerateArray()
+            .Select(action => action.GetString()));
+        StringAssert.Contains(actions, "valid empty document content from missing entries and legacy sentinel entries");
+        StringAssert.Contains(actions, "do not use content emptiness alone");
+        StringAssert.Contains(actions, "no surviving entries, an absent active entry, an explicit active entry including one that does not survive restore, and multi-document sessions");
+        StringAssert.Contains(actions, "source-required document ordering, active selection and fallback behavior");
+        StringAssert.Contains(actions, "existing source defects separately from migration regressions");
+        StringAssert.Contains(actions, "instead of demanding arbitrary application modernization");
+        var completion = guidance.GetProperty("completionConditions").ToString();
+        StringAssert.Contains(completion, "Where persistence/restore exists, verify normal save/close/restart and meaningful restore boundaries");
+        StringAssert.Contains(completion, "valid empty content versus missing/legacy sentinel entries, no surviving entries, absent/explicit active entry and multi-document sessions");
+    }
+
+    [TestMethod]
+    public async Task Migrate_StartupGuidanceRequiresValidReplayAndCoexistsWithBrowserGuidance()
+    {
+        using var report = await MigrateStartupReportAsync("StartupReplay");
+        var todos = report.RootElement.GetProperty("todos").EnumerateArray().ToArray();
+        var guidance = todos.Single(todo => todo.GetProperty("id").GetString() == "UWMIG004")
+            .GetProperty("guidance");
+        var investigations = guidance.GetProperty("classification").GetProperty("discriminatingTests").ToString();
+        StringAssert.Contains(investigations, "caller-owned activation payloads and the originating COM apartment alive until the target consumes them");
+        StringAssert.Contains(investigations, "launcher acceptance is not target handling");
+        StringAssert.Contains(investigations, "validation prerequisite, not an application repair or evidence that a source baseline passed");
+        var completion = guidance.GetProperty("completionConditions").ToString();
+        StringAssert.Contains(completion, "Observed source-required cold/warm entry payloads");
+        StringAssert.Contains(completion, "Where asynchronous initialization exists, fast close during initialization");
+        StringAssert.Contains(completion, "Where a native picker contract exists, verify picker cancellation/reactivation");
+        StringAssert.Contains(completion, "Where native activation/deactivation/picker/share callback contracts exist");
+        StringAssert.Contains(completion, "leave unexercised contracts explicitly unverified");
+        StringAssert.Contains(completion, "successful build/startup or caught errors alone is insufficient");
+        var review = guidance.GetProperty("completionChecks").EnumerateArray()
+            .Single(check => check.GetProperty("id").GetString() == "source-startup-contract-review");
+        StringAssert.Contains(review.GetProperty("summary").GetString(),
+            "caller-owned payloads and the originating COM apartment to remain alive until target consumption");
+
+        var browser = todos.Single(todo => todo.GetProperty("id").GetString() == "UWMIG003")
+            .GetProperty("guidance").GetProperty("candidateStrategies").EnumerateArray()
+            .Single(strategy => strategy.GetProperty("id").GetString() == "port-browser-backed-control");
+        StringAssert.Contains(browser.GetProperty("preconditions").ToString(), "not required for unrelated dependencies");
+        var browserActions = string.Join(" ", browser.GetProperty("actions").EnumerateArray()
+            .Select(action => action.GetString()));
+        StringAssert.Contains(browserActions, "GetTypeInfo/GetIDsOfNames/Invoke");
+        StringAssert.Contains(browserActions, "before the host callback returns");
+        StringAssert.Contains(browserActions, "not a universal COM fix");
     }
 
     [TestMethod]

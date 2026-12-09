@@ -181,7 +181,7 @@ public static partial class MechanicalMigration
                     {
                         Status = "ambiguous",
                         Summary =
-                            "The source startup implementation is authoritative, but each lifecycle side effect needs a target owner before it can be ported safely.",
+                            "The source startup implementation is authoritative, but each lifecycle side effect needs a target owner before it can be ported safely. Initialization, callback-context and restore checks below are conditional investigations, not detected application defects.",
                         Candidates =
                         [
                             new()
@@ -194,8 +194,12 @@ public static partial class MechanicalMigration
                         ],
                         DiscriminatingTests =
                         [
-                            "Trace source launch and activation handlers to their visible and persistent side effects.",
-                            "Launch the target through each required entry path and verify the first window, page, payload, and startup side effects."
+                            "Trace source launch and activation handlers to their visible and persistent side effects, including observed source-required cold/warm entry payloads and their consumers.",
+                            "Where asynchronous native/browser/control initialization exists, trace actual consumed readiness signals, provider registration callbacks, cancellation and document/editor/window ownership through permanent teardown; distinguish temporary deactivation, unload and picker return from closure.",
+                            "If native activation/deactivation/picker/share handlers call non-reentrant services, inspect their synchronous input/COM callback context and service call chains before choosing direct execution or owning-window queue deferral. Reuse existing UWMIG005/UWMIG007/UWMIG016 investigations where present.",
+                            "Where persistence/restore exists, compare source serialization and entry selection for valid empty content, missing or legacy sentinel entries, no surviving entries, absent or explicit active entry, and multi-document sessions. Distinguish existing source defects from migration regressions; do not require unrelated application modernization.",
+                            "Before real activation replay, keep caller-owned activation payloads and the originating COM apartment alive until the target consumes them; launcher acceptance is not target handling. This is a validation prerequisite, not an application repair or evidence that a source baseline passed.",
+                            "Launch the target through each observed source-required entry path and verify the first window, page, consumed payload, and startup side effects; record unexercised contracts as unverified."
                         ]
                     },
                     CandidateStrategiesExhaustive = false,
@@ -219,18 +223,88 @@ public static partial class MechanicalMigration
                             [
                                 "Copying the UWP App class can reintroduce Window.Current or invalid lifecycle assumptions."
                             ]
+                        },
+                        new()
+                        {
+                            Id = "coordinate-initialization-teardown",
+                            Summary =
+                                "Coordinate asynchronous initialization and permanent teardown only where those lifetimes exist.",
+                            Preconditions =
+                            [
+                                "The source consumes asynchronous native/browser/control initialization or readiness/provider registration callbacks tied to a document, editor or window."
+                            ],
+                            Actions =
+                            [
+                                "Trace actual consumed readiness signals and provider registration callbacks through their callers, awaited completion, cancellation tokens, subscriptions and owning document/editor/window; control creation alone does not establish readiness.",
+                                "Establish actual permanent document/window teardown rather than inferring it from deactivation, temporary unload or picker return. Guard late callbacks and cancel/drain appropriate owner-bound work before destroying its HWND, preserving required shutdown ordering.",
+                                "Capture and persist source-required document/session state before disposing document/editor owners; coordinate pending initialization and registration so callbacks cannot access disposed owners or revive closed UI. Treat initialization cancellation as intentional teardown cancellation only after actual permanent teardown is established; preserve other errors."
+                            ],
+                            Risks =
+                            [
+                                "Fast close during initialization can race readiness/provider callbacks, lose persisted state or access disposed document/editor/native owners."
+                            ]
+                        },
+                        new()
+                        {
+                            Id = "respect-native-callback-context",
+                            Summary =
+                                "Defer non-reentrant service work only when the actual native callback context requires it.",
+                            Preconditions =
+                            [
+                                "Actual native activation/deactivation/picker/share handlers call services that are non-reentrant in synchronous input/COM callback contexts."
+                            ],
+                            Actions =
+                            [
+                                "Inspect the actual handler context and call chain, including logging session recreation, persistence and browser/native COM; being on the owning UI thread alone does not prove reentrancy is safe.",
+                                "Where that context requires deferral, use the owning window's queue and preserve ordering, awaited completion and errors. Handle enqueue rejection and closing/closed-owner guards both before scheduling and when the callback runs; do not turn required work into unobserved fire-and-forget.",
+                                "Reuse existing UWMIG005 dispatch, UWMIG007 window ownership and UWMIG016 picker investigations where present, connecting picker cancellation/reactivation to the same lifecycle owner rather than creating duplicate TODOs."
+                            ],
+                            Risks =
+                            [
+                                "Blind deferral can reorder required side effects, lose completion/errors or execute after the owner has closed; not all Activated callbacks or COM calls require deferral."
+                            ]
+                        },
+                        new()
+                        {
+                            Id = "preserve-session-restore-contract",
+                            Summary =
+                                "Preserve source-required persistence and restore semantics where that contract exists.",
+                            Preconditions =
+                            [
+                                "A source persistence/restore contract exists and its serialization, document ownership and active-entry selection behavior have been compared with the target."
+                            ],
+                            Actions =
+                            [
+                                "Distinguish valid empty document content from missing entries and legacy sentinel entries using the source format and behavior; do not use content emptiness alone to decide whether an entry survives.",
+                                "Trace restore with no surviving entries, an absent active entry, an explicit active entry including one that does not survive restore, and multi-document sessions; preserve source-required document ordering, active selection and fallback behavior.",
+                                "Compare normal save/close/restart and meaningful restore boundaries with source behavior. Record existing source defects separately from migration regressions instead of demanding arbitrary application modernization."
+                            ],
+                            Risks =
+                            [
+                                "Filtering valid empty documents or assuming an active/surviving entry exists can silently lose content, restore the wrong document or fail on an empty session."
+                            ]
                         }
                     ],
                     ForbiddenShortcuts =
                     [
                         "Do not overwrite the WinUI App.xaml.cs or MainWindow bootstrap with the preserved UWP file.",
                         "Do not drop source startup side effects because the target launches.",
-                        "Do not treat a successful build as proof that activation payloads or window ownership are preserved."
+                        "Do not treat a successful build/startup or catching errors as proof that activation payloads, window ownership or source-required lifecycle behavior are preserved.",
+                        "Do not prescribe Task.Yield as a universal readiness or reentrancy fix, swallow arbitrary initialization/native callback exceptions, or label initialization cancellation intentional teardown without established permanent teardown.",
+                        "Do not equate temporary deactivation, unload or picker cancellation with permanent document/window teardown, or dispose document/editor owners before preserving source-required state.",
+                        "Do not require all Activated callbacks or all COM calls to be deferred; inspect the actual callback context, consumed services and ownership contract.",
+                        "Do not discard valid empty content as missing/legacy sentinel data, assume a surviving active entry, or impose unrelated persistence modernization.",
+                        "Do not treat launcher acceptance as target handling or an invalid activation harness as proof of an application defect or a passing source baseline."
                     ],
                     CompletionConditions =
                     [
                         "Every source startup or activation side effect has an explicit target owner.",
-                        "The actual inventoried startup surface passes with the intended initial window, content, and startup side effects."
+                        "The actual inventoried startup surface passes with the intended initial window, content, and startup side effects.",
+                        "Observed source-required cold/warm entry payloads are consumed by the intended target handlers with equivalent ownership, ordering and side effects; real activation replay meets the payload/COM-apartment lifetime prerequisite.",
+                        "Where asynchronous initialization exists, fast close during initialization verifies readiness/provider callbacks and intentional teardown cancellation without disposed-owner access, with required state preserved before document/editor disposal and appropriate work cancelled/drained before HWND destruction.",
+                        "Where a native picker contract exists, verify picker cancellation/reactivation. Where native activation/deactivation/picker/share callback contracts exist, verify required side effects and non-reentrant service execution, ordering, completion/errors, enqueue rejection and close guards as applicable.",
+                        "Where persistence/restore exists, verify normal save/close/restart and meaningful restore boundaries: valid empty content versus missing/legacy sentinel entries, no surviving entries, absent/explicit active entry and multi-document sessions, against the source-required contract with existing source defects distinguished from migration regressions.",
+                        "Record specialized or human lifecycle evidence separately from UIA structure and leave unexercised contracts explicitly unverified; successful build/startup or caught errors alone is insufficient."
                     ],
                     CompletionChecks =
                     [
@@ -247,7 +321,7 @@ public static partial class MechanicalMigration
                         new()
                         {
                             Id = "source-startup-contract-review",
-                            Summary = "Review launch/activation payloads, ownership, ordering and side effects separately from UIA structure.",
+                            Summary = "Review source-required launch/activation payloads, ownership, ordering and side effects, plus initialization/teardown, native callback context and persistence/restore where those contracts exist, separately from UIA structure. Real activation replay requires caller-owned payloads and the originating COM apartment to remain alive until target consumption; launcher acceptance alone is insufficient.",
                             VerificationKind = "todo-resolution-evidence", Target = "UWMIG004", Expected = "terminal-with-evidence"
                         }
                     ]
