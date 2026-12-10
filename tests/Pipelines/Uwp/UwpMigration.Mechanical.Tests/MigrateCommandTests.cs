@@ -520,12 +520,14 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
                 <!-- <editor:FakeEditor x:Name="CommentOnly" /> -->
                 <local:OwnedControl />
                 <editor:CodeEditor x:Name="Editor" Text="{x:Bind Model.Text, Mode=TwoWay}"
-                                   Loading="Editor_Loading" KeyDown="Editor_KeyDown" />
+                                   Loading="Editor_Loading" KeyDown="Editor_KeyDown"
+                                   OpenLinkRequested="Editor_OpenLink" />
               </StackPanel>
             </Page>
             """);
         var code = """
             using Vendor.Editor;
+            using Windows.UI.Xaml.Controls;
             namespace ConsumerApp;
             public class OwnedControl { }
             public partial class MainPage
@@ -533,10 +535,15 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
                 async void Editor_Loading(object sender, object args)
                 {
                     await Editor.RegisterCompletionItemProviderAsync("xml", Provider);
+                    await Editor.RegisterHoverProviderAsync("xml", Provider);
                 }
                 void Editor_KeyDown(CodeEditor sender, KeyArgs args)
                 {
                     Model.Selection = Editor.SelectedText;
+                    args.Handled = true;
+                }
+                void Editor_OpenLink(WebView sender, WebViewNewWindowRequestedEventArgs args)
+                {
                     args.Handled = true;
                 }
                 // void CommentOnly() { Editor.FakeCall(); }
@@ -561,6 +568,8 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         var summaries = string.Join("\n", facts.Select(fact => fact.GetProperty("summary").GetString()));
         StringAssert.Contains(summaries, "Mode=TwoWay");
         StringAssert.Contains(summaries, "RegisterCompletionItemProviderAsync");
+        StringAssert.Contains(summaries, "RegisterHoverProviderAsync");
+        StringAssert.Contains(summaries, "WebViewNewWindowRequestedEventArgs");
         StringAssert.Contains(summaries, "Editor.SelectedText");
         StringAssert.Contains(summaries, "args.Handled = true");
         Assert.DoesNotContain("FakeCall", summaries);
@@ -576,7 +585,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
                 Assert.IsTrue(File.Exists(evidence), evidence);
                 var lines = await File.ReadAllLinesAsync(evidence, TestContext.CancellationToken);
                 var citedLine = lines[location.GetProperty("line").GetInt32() - 1];
-                if (fact.GetProperty("summary").GetString()!.Contains("'Vendor.Editor.CodeEditor'", StringComparison.Ordinal))
+                if (fact.GetProperty("summary").GetString()!.Contains("uses 'Vendor.Editor.CodeEditor'", StringComparison.Ordinal))
                 {
                     StringAssert.Contains(citedLine, "<editor:CodeEditor");
                 }
@@ -584,7 +593,9 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
                 {
                     Assert.AreEqual(code, await File.ReadAllTextAsync(evidence, TestContext.CancellationToken));
                     Assert.IsTrue(citedLine.Contains("Editor_Loading", StringComparison.Ordinal)
-                        || citedLine.Contains("Editor_KeyDown", StringComparison.Ordinal), citedLine);
+                        || citedLine.Contains("Editor_KeyDown", StringComparison.Ordinal)
+                        || citedLine.Contains("Editor_OpenLink", StringComparison.Ordinal)
+                        || fact.GetProperty("summary").GetString()!.Contains("C# consumer", StringComparison.Ordinal), citedLine);
                 }
             }
         }
@@ -609,6 +620,189 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
             .Single(check => check.GetProperty("id").GetString() == "dependency-contract-review");
         Assert.AreEqual("dependency-contract-review", review.GetProperty("verificationKind").GetString());
         StringAssert.Contains(review.GetProperty("expected").GetString(), "behavior not exercised");
+    }
+
+    [TestMethod]
+    public async Task Migrate_DependencyGuidanceFindsCodeOnlyEffectsWithoutUnrelatedBrowserRoute()
+    {
+        var source = await CreateUwpSourceAsync("EffectsConsumer");
+        await WriteAsync(source, "EffectsConsumer.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>uap10.0</TargetFramework></PropertyGroup>
+              <ItemGroup><PackageReference Include="Win2D.uwp" Version="1.0" /></ItemGroup>
+            </Project>
+            """);
+        var code = """
+            using Microsoft.Graphics.Canvas.Effects;
+            using Windows.UI.Xaml.Controls;
+            using Windows.UI.Composition;
+            namespace EffectsConsumer;
+            public class Lamp
+            {
+                object CreateNormalMapBrush(object colorMap, object normalMap)
+                {
+                    var effect = new ArithmeticCompositeEffect { Source1 = colorMap, Source2 = normalMap };
+                    effect.Source2 = normalMap;
+                    return effect;
+                }
+                void UnrelatedBrowser(WebView view) { view.Navigate(null); }
+            }
+            """;
+        await WriteAsync(source, "Lamp.cs", code);
+        await WriteAsync(source, "FrameworkNoise.cs", """
+            using Microsoft.Graphics.Canvas.Effects;
+            using Windows.UI.Composition;
+            using Windows.UI.Xaml.Controls;
+            using Windows.Foundation;
+            class FrameworkNoise
+            {
+                void Configure(Compositor compositor, SpriteVisual visual, SpotLight light, WebView view, Size size)
+                {
+                    compositor.Comment = "a"; compositor.Comment = "b"; compositor.Comment = "c";
+                    visual.Comment = "a"; visual.Comment = "b"; visual.Comment = "c";
+                    light.Comment = "a"; light.Comment = "b"; light.Comment = "c";
+                    view.Navigate(null); size.Width = 1; size.Height = 2;
+                }
+            }
+            """);
+        for (var index = 0; index < 20; index++)
+            await WriteAsync(source, $"Noise{index}.xaml", """
+                <Page xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                      xmlns:v="using:Other.Controls"><v:Widget /></Page>
+                """);
+
+        var (target, exit, output) = await MigrateAsync(source, "effects-consumer-output", "EffectsConsumerApp");
+
+        Assert.AreEqual(0, exit, output);
+        using var report = await ReadReportAsync(target);
+        var guidance = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG003").GetProperty("guidance");
+        var effect = guidance.GetProperty("facts").EnumerateArray().Single(fact =>
+            fact.GetProperty("summary").GetString()!.Contains("ArithmeticCompositeEffect", StringComparison.Ordinal));
+        StringAssert.Contains(effect.GetProperty("summary").GetString(), "CreateNormalMapBrush");
+        StringAssert.Contains(effect.GetProperty("summary").GetString(), "Source1 = colorMap");
+        StringAssert.Contains(effect.GetProperty("summary").GetString(), "effect.Source2");
+        Assert.AreEqual("provisional-detection", effect.GetProperty("authority").GetString());
+        var location = effect.GetProperty("locations")[0];
+        var evidence = Path.Combine(target.FullName, location.GetProperty("path").GetString()!);
+        var lines = await File.ReadAllLinesAsync(evidence, TestContext.CancellationToken);
+        StringAssert.Contains(lines[location.GetProperty("line").GetInt32() - 1], "new ArithmeticCompositeEffect");
+        Assert.AreEqual(code, await ReadAsync(source, "Lamp.cs"));
+        Assert.AreEqual(code, await File.ReadAllTextAsync(evidence, TestContext.CancellationToken));
+        Assert.IsFalse(guidance.GetProperty("candidateStrategies").EnumerateArray()
+            .Any(strategy => strategy.GetProperty("id").GetString() == "port-browser-backed-control"));
+        Assert.DoesNotContain("AddHostObjectToScript", guidance.ToString());
+        Assert.DoesNotContain("For browser-backed ports", guidance.ToString());
+        Assert.DoesNotContain("real-page bridge", guidance.ToString());
+        var consumers = guidance.GetProperty("facts").EnumerateArray()
+            .Where(fact => fact.GetProperty("id").GetString()!.StartsWith("dependency-consumer:", StringComparison.Ordinal))
+            .Select(fact => fact.GetProperty("summary").GetString()).ToList();
+        Assert.IsFalse(consumers.Any(summary => summary!.Contains("FrameworkNoise.cs", StringComparison.Ordinal)),
+            "Framework typed receivers must not become external dependency consumers through an unrelated import.");
+        Assert.HasCount(2, guidance.GetProperty("candidateStrategies").EnumerateArray().ToList());
+    }
+
+    [TestMethod]
+    public async Task Migrate_DependencyGuidanceFindsAliasedQualifiedAndTypedMemberUsesWithoutLocalLookalikes()
+    {
+        var source = await CreateUwpSourceAsync("AliasConsumer");
+        await WriteAsync(source, "AliasConsumer.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>uap10.0</TargetFramework></PropertyGroup>
+              <ItemGroup><PackageReference Include="Vendor.Graphics" Version="1.0" /></ItemGroup>
+            </Project>
+            """);
+        await WriteAsync(source, "Consumers.cs", """
+            using Fx = Vendor.Graphics;
+            using Effect = Vendor.Graphics.RemoteEffect;
+            using Vendor.Graphics;
+            using System.Text;
+            namespace AliasConsumer
+            {
+                class Lamp
+                {
+                    object Build(Effect input)
+                    {
+                        input.Amount = 2;
+                        var effect = new Fx::RemoteEffect();
+                        effect.Source = input;
+                        return Vendor.Graphics.RemoteEffect.Create();
+                    }
+                    object LocalOnly()
+                    {
+                        var local = new LocalEffect();
+                        local.Amount = 1;
+                        return new StringBuilder();
+                    }
+                }
+            }
+            namespace Vendor.Graphics
+            {
+                class LocalEffect { public int Amount { get; set; } }
+            }
+            """);
+
+        var (target, exit, output) = await MigrateAsync(source, "alias-consumer-output", "AliasConsumerApp");
+
+        Assert.AreEqual(0, exit, output);
+        using var report = await ReadReportAsync(target);
+        var facts = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG003")
+            .GetProperty("guidance").GetProperty("facts").EnumerateArray()
+            .Where(fact => fact.GetProperty("id").GetString()!.StartsWith("dependency-consumer:", StringComparison.Ordinal)).ToList();
+        var summaries = string.Join(" ", facts.Select(fact => fact.GetProperty("summary").GetString()));
+        StringAssert.Contains(summaries, "Vendor.Graphics.RemoteEffect");
+        StringAssert.Contains(summaries, "input.Amount");
+        StringAssert.Contains(summaries, "effect.Source");
+        StringAssert.Contains(summaries, "RemoteEffect.Create");
+        Assert.DoesNotContain("LocalEffect", summaries);
+        Assert.DoesNotContain("StringBuilder", summaries);
+    }
+
+    [TestMethod]
+    public async Task Migrate_DependencyGuidanceDoesNotInferBrowserBackingFromEditorName()
+    {
+        var source = await CreateUwpSourceAsync("UnknownEditor");
+        await WriteAsync(source, "UnknownEditor.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>uap10.0</TargetFramework></PropertyGroup>
+              <ItemGroup><PackageReference Include="Monaco.Editor" Version="1.0" /></ItemGroup>
+            </Project>
+            """);
+        await WriteAsync(source, "MainPage.xaml", """
+            <Page x:Class="UnknownEditor.MainPage"
+                  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:editor="using:Monaco">
+              <editor:CodeEditor x:Name="Editor" Text="{x:Bind Model.Text, Mode=TwoWay}" Loading="Editor_Loading" />
+            </Page>
+            """);
+        await WriteAsync(source, "MainPage.xaml.cs", """
+            using Windows.UI.Xaml.Controls;
+            namespace UnknownEditor;
+            class WebView { }
+            partial class MainPage
+            {
+                void Editor_Loading(WebView sender, object args)
+                {
+                    // A WebViewNewWindowRequestedEventArgs comment is not browser evidence.
+                    Editor.Text = Model.Text;
+                }
+            }
+            """);
+
+        var (target, exit, output) = await MigrateAsync(source, "unknown-editor-output", "UnknownEditorApp");
+
+        Assert.AreEqual(0, exit, output);
+        using var report = await ReadReportAsync(target);
+        var guidance = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG003").GetProperty("guidance");
+        StringAssert.Contains(guidance.GetProperty("facts").ToString(), "Mode=TwoWay");
+        Assert.IsFalse(guidance.GetProperty("candidateStrategies").EnumerateArray()
+            .Any(strategy => strategy.GetProperty("id").GetString() == "port-browser-backed-control"));
+        StringAssert.Contains(guidance.GetProperty("classification").GetProperty("discriminatingTests").ToString(),
+            "does not establish browser backing");
+        Assert.DoesNotContain("AddHostObjectToScript", guidance.ToString());
     }
 
     [TestMethod]
@@ -1890,7 +2084,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
     }
 
     [TestMethod]
-    public async Task Migrate_StartupGuidanceRequiresValidReplayAndCoexistsWithBrowserGuidance()
+    public async Task Migrate_StartupGuidanceRequiresValidReplayWithoutInventingBrowserBacking()
     {
         using var report = await MigrateStartupReportAsync("StartupReplay");
         var todos = report.RootElement.GetProperty("todos").EnumerateArray().ToArray();
@@ -1921,15 +2115,10 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
             "caller-owned payloads and the originating COM apartment alive only where required by that contract");
         StringAssert.Contains(review.GetProperty("summary").GetString(), "launcher acceptance alone is insufficient");
 
-        var browser = todos.Single(todo => todo.GetProperty("id").GetString() == "UWMIG003")
+        Assert.IsFalse(todos.Single(todo => todo.GetProperty("id").GetString() == "UWMIG003")
             .GetProperty("guidance").GetProperty("candidateStrategies").EnumerateArray()
-            .Single(strategy => strategy.GetProperty("id").GetString() == "port-browser-backed-control");
-        StringAssert.Contains(browser.GetProperty("preconditions").ToString(), "not required for unrelated dependencies");
-        var browserActions = string.Join(" ", browser.GetProperty("actions").EnumerateArray()
-            .Select(action => action.GetString()));
-        StringAssert.Contains(browserActions, "GetTypeInfo/GetIDsOfNames/Invoke");
-        StringAssert.Contains(browserActions, "before the host callback returns");
-        StringAssert.Contains(browserActions, "not a universal COM fix");
+            .Any(strategy => strategy.GetProperty("id").GetString() == "port-browser-backed-control"),
+            "Startup alone is not evidence of a browser-backed dependency.");
     }
 
     [TestMethod]

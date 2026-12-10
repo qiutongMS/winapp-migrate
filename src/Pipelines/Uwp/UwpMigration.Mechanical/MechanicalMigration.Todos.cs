@@ -355,6 +355,7 @@ public static partial class MechanicalMigration
                     Path.GetFileName(path) + ".reference"))
             }).ToList();
             var facts = new List<MigrationGuidanceFact>();
+            IReadOnlyList<string> browserAssociatedTypes = [];
             foreach (var (package, index) in dependencyAnalysis.PackageReferences
                 .OrderBy(package => package.SourceProject, StringComparer.Ordinal)
                 .ThenBy(package => package.Id, StringComparer.Ordinal)
@@ -414,9 +415,11 @@ public static partial class MechanicalMigration
             if (dependencyAnalysis.PackageReferences.Count > 0
                 || dependencyAnalysis.ProjectReferences.Count > 0)
             {
-                facts.AddRange(CreateDependencyConsumerFacts(sourceRoot, targetRoot, sourceFiles));
+                var consumers = CreateDependencyConsumerFacts(sourceRoot, targetRoot, sourceFiles);
+                facts.AddRange(consumers.Facts);
+                browserAssociatedTypes = consumers.BrowserAssociatedTypes;
             }
-            return new MigrationTodo
+            var todo = new MigrationTodo
             {
                 Id = "UWMIG003",
                 Category = "project-dependencies",
@@ -497,7 +500,7 @@ public static partial class MechanicalMigration
                                 "Use a target-compatible package or project only when its consumed contract is compatible.",
                             Actions =
                             [
-                                "Start at the dependency-consumer facts and preserved source declarations. They are bounded syntax hints, not package/type binding or reachability proof; inspect omitted and code-only consumers as well.",
+                                "Start at the dependency-consumer facts and preserved source declarations. They are bounded syntax hints, not package/type binding or reachability proof; inspect omitted uses and unresolved receivers as well.",
                                 "Compare actual consumed properties, binding direction, events, awaited results, synchronous cancellation, ownership and teardown before choosing a compatible release.",
                                 "Reference the compatible target dependency and verify each affected feature."
                             ],
@@ -519,7 +522,7 @@ public static partial class MechanicalMigration
                             Actions =
                             [
                                 "Follow dependencyAnalysis project references to port leaf libraries before integrating their consumers. Keep the target graph contained; do not activate the source UWP projects unchanged.",
-                                "Use the cited XAML attributes and callback/member locations to write down the minimum consumed contract: two-way updates, provider registration, synchronous results/cancellation, errors and owner lifetime where present.",
+                                "Use the cited C# construction/member locations, XAML attributes and callbacks to write down the minimum consumed contract: two-way updates, provider registration, synchronous results/cancellation, errors and owner lifetime where present.",
                                 "Compile the target-owned libraries, then integrate and exercise each affected feature. Library compilation is an intermediate checkpoint, not evidence that bindings, callbacks or runtime assets work."
                             ],
                             Preconditions =
@@ -553,7 +556,7 @@ public static partial class MechanicalMigration
                         "Do not delete a dependency or linked item solely to obtain a clean build.",
                         "Do not substitute a similarly named package without comparing the consumed contract.",
                         "Do not keep target project references to source-checkout or machine-specific paths.",
-                        "Do not replace a real dependency with an empty editor, no-op provider or type-shaped shim.",
+                        "Do not replace a real dependency with an empty feature, no-op implementation or type-shaped shim.",
                         "Do not silently replace synchronous cancellation or return semantics with fire-and-forget asynchronous messages.",
                         "Do not treat ComVisible/IDispatch declarations, successful AddHostObjectToScript registration, or a WebView ready event as proof that JavaScript can invoke the bridge.",
                         "Do not swallow a bridge error, return fabricated success, or remove a consumed callback merely to keep the application running."
@@ -599,6 +602,25 @@ public static partial class MechanicalMigration
                     ]
                 }
             };
+            var guidance = todo.Guidance!;
+            guidance.Classification!.DiscriminatingTests.Add(
+                "If backing is unknown, inspect the implementation and runtime assets associated with the cited dependency consumer before choosing a native or browser-specific port. A package/control name, or an unrelated WebView elsewhere in the application, does not establish browser backing.");
+            if (browserAssociatedTypes.Count == 0)
+            {
+                guidance.CandidateStrategies.RemoveAll(strategy => strategy.Id == "port-browser-backed-control");
+                guidance.ForbiddenShortcuts.RemoveAll(shortcut =>
+                    shortcut.Contains("ComVisible/IDispatch", StringComparison.Ordinal)
+                    || shortcut.Contains("bridge error", StringComparison.Ordinal));
+                guidance.CompletionConditions.RemoveAll(condition => condition.StartsWith("For browser-backed ports,", StringComparison.Ordinal));
+                guidance.CompletionChecks.Single(check => check.Id == "dependency-contract-review").Expected =
+                    "The selected target dependency, adapter, or port preserves consumed members, events, errors, and ownership behavior; source declarations remain unchanged. Explicitly hand off behavior not exercised.";
+            }
+            else
+            {
+                guidance.CandidateStrategies.Single(strategy => strategy.Id == "port-browser-backed-control").Preconditions.Insert(0,
+                    $"Associated browser API syntax was found for [{string.Join("; ", browserAssociatedTypes)}]; confirm these consumers' implementation and asset ownership before selecting this route.");
+            }
+            return todo;
         }
 
         private static MigrationTodo CreateManifestTodo(
