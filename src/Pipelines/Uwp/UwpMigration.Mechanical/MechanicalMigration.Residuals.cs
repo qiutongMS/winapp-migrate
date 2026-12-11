@@ -77,7 +77,7 @@ public static partial class MechanicalMigration
             report.Todos.Add(CreateDispatcherResidualTodo(locations));
         }
 
-        private static List<MigrationLocation> FindWindowLocations(string root, bool bounds)
+        private static List<WindowCurrentUse> FindWindowUses(string root, bool bounds)
         {
             var roots = ReadCSharpRoots(root);
             return roots.SelectMany(pair => pair.Value.DescendantNodes().OfType<MemberAccessExpressionSyntax>()
@@ -85,19 +85,19 @@ public static partial class MechanicalMigration
                     && (CSharpPlatformIdentity.IsPlatformType(access.Expression, "Microsoft.UI.Xaml.Window", roots.Values)
                         || CSharpPlatformIdentity.IsPlatformType(access.Expression, "Windows.UI.Xaml.Window", roots.Values))
                     && (access.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Bounds" }) == bounds)
-                .Select(access => new MigrationLocation
+                .Select(access => new WindowCurrentUse(access, new MigrationLocation
                 {
                     Path = NormalizePath(Path.GetRelativePath(root, pair.Key)),
                     Line = 1 + access.SyntaxTree.GetText().ToString()[..access.SpanStart].Count(character => character == '\n')
-                })).ToList();
+                }))).ToList();
         }
 
         private static void AddWindowingResidualTodo(string targetRoot, MigrationReport report)
         {
-            var sizing = FindWindowLocations(targetRoot, bounds: true);
+            var sizing = FindWindowUses(targetRoot, bounds: true);
             if (sizing.Count > 0)
-                report.Todos.Add(CreateWindowSizingResidualTodo(sizing));
-            var others = FindWindowLocations(targetRoot, bounds: false);
+                report.Todos.Add(CreateWindowSizingResidualTodo(sizing.Select(use => use.Location).ToList()));
+            var others = FindWindowUses(targetRoot, bounds: false);
             if (others.Count > 0)
                 report.Todos.Add(CreateWindowingResidualTodo(others));
         }

@@ -318,6 +318,9 @@ public static partial class MechanicalMigration
                 if (preservedStartup.Any(path => path.Equals("App.xaml", StringComparison.OrdinalIgnoreCase)))
                     report.Todos.Add(CreateAppResourcesTodo(preservedStartup, sourceProject is not null));
                 report.Todos.Add(CreateStartupLifecycleTodo(
+                    sourceRoot,
+                    targetRoot,
+                    sourceFiles,
                     preservedStartup,
                     sourceProject is not null));
             }

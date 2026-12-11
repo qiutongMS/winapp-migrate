@@ -131,6 +131,9 @@ public static partial class MechanicalMigration
         }
 
         private static MigrationTodo CreateStartupLifecycleTodo(
+            string sourceRoot,
+            string targetRoot,
+            IReadOnlyList<string> sourceFiles,
             IReadOnlyList<string> preservedStartup,
             bool hasSourceProject)
         {
@@ -160,172 +163,8 @@ public static partial class MechanicalMigration
                     ],
                     ConflictKeys = ["startup-bootstrap"]
                 },
-                Guidance = new MigrationRepairGuidance
-                {
-                    ReasonCode = "preserved-uwp-startup-contract-requires-port",
-                    Facts = locations.Select(location =>
-                        new MigrationGuidanceFact
-                        {
-                            Id = $"preserved-startup-reference:{location.Path}",
-                            Summary =
-                                $"The source startup implementation is preserved at {location.Path}; its launch, activation, and window side effects must be mapped into the target-owned bootstrap.",
-                            Locations = [location]
-                        }).Append(new MigrationGuidanceFact
-                        {
-                            Id = "target-startup-ownership",
-                            Summary = hasSourceProject
-                            ? "The target template owns App.xaml.cs and MainWindow; dependency preparation may proceed independently, while integrated startup verification waits for dependency integration."
-                            : "The target template owns App.xaml.cs and MainWindow."
-                        }).ToList(),
-                    Classification = new MigrationGuidanceClassification
-                    {
-                        Status = "ambiguous",
-                        Summary =
-                            "The source startup implementation is authoritative, but each lifecycle side effect needs a target owner before it can be ported safely. Initialization, callback-context and restore checks below are conditional investigations, not detected application defects.",
-                        Candidates =
-                        [
-                            new()
-                            {
-                                Type = "startup-lifecycle-port",
-                                Confidence = "high",
-                                Reason =
-                                    "App.xaml.cs commonly owns launch, activation, window creation, and startup side effects."
-                            }
-                        ],
-                        DiscriminatingTests =
-                        [
-                            "Trace source launch and activation handlers to their visible and persistent side effects, including observed source-required cold/warm entry payloads and their consumers.",
-                            "Where asynchronous native/browser/control initialization exists, trace actual consumed readiness signals, provider registration callbacks, cancellation and document/editor/window ownership through permanent teardown; distinguish temporary deactivation, unload and picker return from closure.",
-                            "If native activation/deactivation/picker/share handlers call non-reentrant services, inspect their synchronous input/COM callback context and service call chains before choosing direct execution or owning-window queue deferral. Reuse existing UWMIG005/UWMIG007/UWMIG016 investigations where present.",
-                            "Where persistence/restore exists, compare source serialization and entry selection for valid empty content, missing or legacy sentinel entries, no surviving entries, absent or explicit active entry, and multi-document sessions. Distinguish existing source defects from migration regressions; do not require unrelated application modernization.",
-                            "Before real activation replay, follow the selected API's payload ownership/marshaling contract: keep caller-owned activation payloads and the originating COM apartment alive only where that contract requires their continued lifetime. Do not require extra caller/apartment keepalive after a completed copied/serialized handoff that no longer depends on caller-owned objects; launcher acceptance is not target handling, so verify target consumption separately. These API-specific lifetime requirements are a validation prerequisite, not an application repair or evidence that a source baseline passed.",
-                            "Launch the target through each observed source-required entry path and verify the first window, page, consumed payload, and startup side effects; record unexercised contracts as unverified."
-                        ]
-                    },
-                    CandidateStrategiesExhaustive = false,
-                    CandidateStrategies =
-                    [
-                        new()
-                        {
-                            Id = "port-startup-contract",
-                            Summary =
-                                "Port source launch and activation behavior into the target-owned desktop bootstrap.",
-                            Actions =
-                            [
-                                "Trace source launch/activation handlers and window creation.",
-                                "Integrate required behavior without replacing the WinUI template bootstrap."
-                            ],
-                            Preconditions =
-                            [
-                                "The source startup invariant and owning target Window are known."
-                            ],
-                            Risks =
-                            [
-                                "Copying the UWP App class can reintroduce Window.Current or invalid lifecycle assumptions."
-                            ]
-                        },
-                        new()
-                        {
-                            Id = "coordinate-initialization-teardown",
-                            Summary =
-                                "Coordinate asynchronous initialization and permanent teardown only where those lifetimes exist.",
-                            Preconditions =
-                            [
-                                "The source consumes asynchronous native/browser/control initialization or readiness/provider registration callbacks tied to a document, editor or window."
-                            ],
-                            Actions =
-                            [
-                                "Trace actual consumed readiness signals and provider registration callbacks through their callers, awaited completion, cancellation tokens, subscriptions and owning document/editor/window; control creation alone does not establish readiness.",
-                                "Establish actual permanent document/window teardown rather than inferring it from deactivation, temporary unload or picker return. Guard late callbacks and cancel/drain appropriate owner-bound work before destroying its HWND, preserving required shutdown ordering.",
-                                "Capture and persist source-required document/session state before disposing document/editor owners; coordinate pending initialization and registration so callbacks cannot access disposed owners or revive closed UI. Treat initialization cancellation as intentional teardown cancellation only after actual permanent teardown is established; preserve other errors."
-                            ],
-                            Risks =
-                            [
-                                "Fast close during initialization can race readiness/provider callbacks, lose persisted state or access disposed document/editor/native owners."
-                            ]
-                        },
-                        new()
-                        {
-                            Id = "respect-native-callback-context",
-                            Summary =
-                                "Defer non-reentrant service work only when the actual native callback context requires it.",
-                            Preconditions =
-                            [
-                                "Actual native activation/deactivation/picker/share handlers call services that are non-reentrant in synchronous input/COM callback contexts."
-                            ],
-                            Actions =
-                            [
-                                "Inspect the actual handler context and call chain, including logging session recreation, persistence and browser/native COM; being on the owning UI thread alone does not prove reentrancy is safe.",
-                                "Where that context requires deferral, use the owning window's queue and preserve ordering, awaited completion and errors. Handle enqueue rejection and closing/closed-owner guards both before scheduling and when the callback runs; do not turn required work into unobserved fire-and-forget.",
-                                "Reuse existing UWMIG005 dispatch, UWMIG007 window ownership and UWMIG016 picker investigations where present, connecting picker cancellation/reactivation to the same lifecycle owner rather than creating duplicate TODOs."
-                            ],
-                            Risks =
-                            [
-                                "Blind deferral can reorder required side effects, lose completion/errors or execute after the owner has closed; not all Activated callbacks or COM calls require deferral."
-                            ]
-                        },
-                        new()
-                        {
-                            Id = "preserve-session-restore-contract",
-                            Summary =
-                                "Preserve source-required persistence and restore semantics where that contract exists.",
-                            Preconditions =
-                            [
-                                "A source persistence/restore contract exists and its serialization, document ownership and active-entry selection behavior have been compared with the target."
-                            ],
-                            Actions =
-                            [
-                                "Distinguish valid empty document content from missing entries and legacy sentinel entries using the source format and behavior; do not use content emptiness alone to decide whether an entry survives.",
-                                "Trace restore with no surviving entries, an absent active entry, an explicit active entry including one that does not survive restore, and multi-document sessions; preserve source-required document ordering, active selection and fallback behavior.",
-                                "Compare normal save/close/restart and meaningful restore boundaries with source behavior. Record existing source defects separately from migration regressions instead of demanding arbitrary application modernization."
-                            ],
-                            Risks =
-                            [
-                                "Filtering valid empty documents or assuming an active/surviving entry exists can silently lose content, restore the wrong document or fail on an empty session."
-                            ]
-                        }
-                    ],
-                    ForbiddenShortcuts =
-                    [
-                        "Do not overwrite the WinUI App.xaml.cs or MainWindow bootstrap with the preserved UWP file.",
-                        "Do not drop source startup side effects because the target launches.",
-                        "Do not treat a successful build/startup or catching errors as proof that activation payloads, window ownership or source-required lifecycle behavior are preserved.",
-                        "Do not prescribe Task.Yield as a universal readiness or reentrancy fix, swallow arbitrary initialization/native callback exceptions, or label initialization cancellation intentional teardown without established permanent teardown.",
-                        "Do not equate temporary deactivation, unload or picker cancellation with permanent document/window teardown, or dispose document/editor owners before preserving source-required state.",
-                        "Do not require all Activated callbacks or all COM calls to be deferred; inspect the actual callback context, consumed services and ownership contract.",
-                        "Do not discard valid empty content as missing/legacy sentinel data, assume a surviving active entry, or impose unrelated persistence modernization.",
-                        "Do not treat launcher acceptance as target handling or an invalid activation harness as proof of an application defect or a passing source baseline."
-                    ],
-                    CompletionConditions =
-                    [
-                        "Every source startup or activation side effect has an explicit target owner.",
-                        "The actual inventoried startup surface passes with the intended initial window, content, and startup side effects.",
-                        "Observed source-required cold/warm entry payloads are consumed by the intended target handlers with equivalent ownership, ordering and side effects; real activation replay maintains caller-owned payload/apartment lifetimes only where required by the selected API's payload ownership/marshaling contract.",
-                        "Where asynchronous initialization exists, fast close during initialization verifies readiness/provider callbacks and intentional teardown cancellation without disposed-owner access, with required state preserved before document/editor disposal and appropriate work cancelled/drained before HWND destruction.",
-                        "Where a native picker contract exists, verify picker cancellation/reactivation. Where native activation/deactivation/picker/share callback contracts exist, verify required side effects and non-reentrant service execution, ordering, completion/errors, enqueue rejection and close guards as applicable.",
-                        "Where persistence/restore exists, verify normal save/close/restart and meaningful restore boundaries: valid empty content versus missing/legacy sentinel entries, no surviving entries, absent/explicit active entry and multi-document sessions, against the source-required contract with existing source defects distinguished from migration regressions.",
-                        "Record specialized or human lifecycle evidence separately from UIA structure and leave unexercised contracts explicitly unverified; successful build/startup or caught errors alone is insufficient."
-                    ],
-                    CompletionChecks =
-                    [
-                        new()
-                        {
-                            Id = "startup-replay-passed",
-                            Summary =
-                                "Bind the actual inventoried startup surface that exposes the target startup invariant.",
-                            VerificationKind = "surface-binding",
-                            Target = "UWMIG004",
-                            Expected = "passed",
-                            AssertionIds = ["target-reachable", "uia-structure-match"]
-                        },
-                        new()
-                        {
-                            Id = "source-startup-contract-review",
-                            Summary = "Review source-required launch/activation payloads, ownership, ordering and side effects, plus initialization/teardown, native callback context and persistence/restore where those contracts exist, separately from UIA structure. Real activation replay follows the selected API's payload ownership/marshaling contract, keeping caller-owned payloads and the originating COM apartment alive only where required by that contract; launcher acceptance alone is insufficient.",
-                            VerificationKind = "todo-resolution-evidence", Target = "UWMIG004", Expected = "terminal-with-evidence"
-                        }
-                    ]
-                }
+                Guidance = CreateStartupRepairGuidance(
+                    sourceRoot, targetRoot, sourceFiles, preservedStartup, hasSourceProject, locations)
             };
         }
 
@@ -354,72 +193,7 @@ public static partial class MechanicalMigration
                     ".uwp-source",
                     Path.GetFileName(path) + ".reference"))
             }).ToList();
-            var facts = new List<MigrationGuidanceFact>();
-            IReadOnlyList<string> browserAssociatedTypes = [];
-            foreach (var (package, index) in dependencyAnalysis.PackageReferences
-                .OrderBy(package => package.SourceProject, StringComparer.Ordinal)
-                .ThenBy(package => package.Id, StringComparer.Ordinal)
-                .ThenBy(package => package.Version, StringComparer.Ordinal)
-                .Select((package, index) => (package, index)))
-            {
-                facts.Add(new MigrationGuidanceFact
-                {
-                    Id = $"package-reference:{index}",
-                    Summary =
-                        $"Package '{package.Id}' version '{package.Version ?? "<unspecified>"}' is declared by '{package.SourceProject}' with resolution '{package.ResolutionStatus}' and compatibility '{package.CompatibilityStatus}'"
-                        + (string.IsNullOrWhiteSpace(package.Condition)
-                            ? "."
-                            : $" under condition '{package.Condition}'."),
-                    Locations = DependencyDeclarationLocations(
-                        sourceRoot, targetRoot, package.SourceProject, package.Line)
-                });
-            }
-            foreach (var (projectReference, index) in dependencyAnalysis.ProjectReferences
-                .OrderBy(reference => reference.SourceProject, StringComparer.Ordinal)
-                .ThenBy(reference => reference.Include, StringComparer.Ordinal)
-                .Select((reference, index) => (reference, index)))
-            {
-                facts.Add(new MigrationGuidanceFact
-                {
-                    Id = $"project-reference:{index}",
-                    Summary =
-                        $"Project reference '{projectReference.Include}' from '{projectReference.SourceProject}' resolves as '{projectReference.ResolvedPath ?? "<unresolved>"}' with resolution '{projectReference.ResolutionStatus}', compatibility '{projectReference.CompatibilityStatus}', and outsideSourceRoot={projectReference.OutsideSourceRoot.ToString().ToLowerInvariant()}.",
-                    Locations = DependencyDeclarationLocations(
-                        sourceRoot, targetRoot, projectReference.SourceProject, projectReference.Line)
-                });
-            }
-            foreach (var (issue, index) in dependencyAnalysis.Issues
-                .OrderBy(issue => issue.SourceProject, StringComparer.Ordinal)
-                .ThenBy(issue => issue.Kind, StringComparer.Ordinal)
-                .Select((issue, index) => (issue, index)))
-            {
-                facts.Add(new MigrationGuidanceFact
-                {
-                    Id = $"dependency-inspection-issue:{index}",
-                    Summary =
-                        $"Dependency inspection issue '{issue.Kind}' affects '{issue.SourceProject}': {issue.Reason}",
-                    Locations = DependencyDeclarationLocations(
-                        sourceRoot, targetRoot, issue.SourceProject, null)
-                });
-            }
-            if (facts.Count == 0)
-            {
-                facts.Add(new MigrationGuidanceFact
-                {
-                    Id = "source-project-inventory",
-                    Summary =
-                        $"Dependency analysis inspected {dependencyAnalysis.Projects.Count} source project(s) and found no package/project references or inspection issues.",
-                    Locations = locations
-                });
-            }
-            if (dependencyAnalysis.PackageReferences.Count > 0
-                || dependencyAnalysis.ProjectReferences.Count > 0)
-            {
-                var consumers = CreateDependencyConsumerFacts(sourceRoot, targetRoot, sourceFiles);
-                facts.AddRange(consumers.Facts);
-                browserAssociatedTypes = consumers.BrowserAssociatedTypes;
-            }
-            var todo = new MigrationTodo
+            return new MigrationTodo
             {
                 Id = "UWMIG003",
                 Category = "project-dependencies",
@@ -456,171 +230,9 @@ public static partial class MechanicalMigration
                         "target-project-graph"
                     ]
                 },
-                Guidance = new MigrationRepairGuidance
-                {
-                    ReasonCode = "source-dependency-contract-requires-decision",
-                    Facts = facts,
-                    Classification = new MigrationGuidanceClassification
-                    {
-                        Status = dependencyAnalysis.Issues.Count == 0
-                            ? "provisional"
-                            : "ambiguous",
-                        Summary =
-                            "Dependency declarations are authoritative; target compatibility remains provisional until the consumed API contract is compared.",
-                        Candidates =
-                        [
-                            new()
-                            {
-                                Type = "target-compatible-dependency",
-                                Confidence = "medium",
-                                Reason =
-                                    "A source package or project may have a WinUI-compatible release with a compatible consumed contract."
-                            },
-                            new()
-                            {
-                                Type = "target-owned-adapter-or-port",
-                                Confidence = "medium",
-                                Reason =
-                                    "Contract differences may require an adapter, source port, or equivalent target implementation."
-                            }
-                        ],
-                        DiscriminatingTests =
-                        [
-                            "Inventory the exact source dependency members consumed by reachable application code.",
-                            "Build and replay the dependent feature against the selected target contract."
-                        ]
-                    },
-                    CandidateStrategiesExhaustive = false,
-                    CandidateStrategies =
-                    [
-                        new()
-                        {
-                            Id = "use-compatible-target-dependency",
-                            Summary =
-                                "Use a target-compatible package or project only when its consumed contract is compatible.",
-                            Actions =
-                            [
-                                "Start at the dependency-consumer facts and preserved source declarations. They are bounded syntax hints, not package/type binding or reachability proof; inspect omitted uses and unresolved receivers as well.",
-                                "Compare actual consumed properties, binding direction, events, awaited results, synchronous cancellation, ownership and teardown before choosing a compatible release.",
-                                "Reference the compatible target dependency and verify each affected feature."
-                            ],
-                            Preconditions =
-                            [
-                                "A maintained target-compatible dependency exists.",
-                                "Its consumed contract is proven compatible."
-                            ],
-                            Risks =
-                            [
-                                "Matching package names or type shapes can hide semantic incompatibilities."
-                            ]
-                        },
-                        new()
-                        {
-                            Id = "create-target-owned-compatibility-boundary",
-                            Summary =
-                                "Use a target-owned adapter, maintainable source port, or equivalent implementation for an incompatible contract.",
-                            Actions =
-                            [
-                                "Follow dependencyAnalysis project references to port leaf libraries before integrating their consumers. Keep the target graph contained; do not activate the source UWP projects unchanged.",
-                                "Use the cited C# construction/member locations, XAML attributes and callbacks to write down the minimum consumed contract: two-way updates, provider registration, synchronous results/cancellation, errors and owner lifetime where present.",
-                                "Compile the target-owned libraries, then integrate and exercise each affected feature. Library compilation is an intermediate checkpoint, not evidence that bindings, callbacks or runtime assets work."
-                            ],
-                            Preconditions =
-                            [
-                                "The consumed source contract and target ownership boundary are known."
-                            ],
-                            Risks =
-                            [
-                                "Type-shaped shims can compile while dropping events, state changes, errors, or lifetime behavior."
-                            ]
-                        },
-                        new()
-                        {
-                            Id = "port-browser-backed-control",
-                            Summary = "Preserve a browser-backed control's consumed contract when a compatible target implementation is unavailable.",
-                            Preconditions = ["Source inspection confirms a browser-backed control and identifies its actual app-facing consumers; this route is not required for unrelated dependencies."],
-                            Actions =
-                            [
-                                "Preserve the real runtime assets and resolve their packaged/deployed paths from the selected project's fresh build output. Confirm the deployed files match that output, not leftovers from an earlier deployment. For WinUI WebView2, await EnsureCoreWebView2Async on the owning UI thread before configuring navigation or messaging; do not block that thread with Result or Wait. See https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/webview2.",
-                                "Trace source-to-control and control-to-source text/state changes, provider registration, completion/hover callbacks, and error propagation where consumed. Preserve ordering, awaited results and loop prevention rather than implementing only matching type signatures.",
-                                "If JavaScript interop is needed, distinguish the selected .NET and WinRT projection routes; do not assume their host-object APIs are interchangeable. See https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/winrt-from-js. An asynchronous message round trip cannot directly implement a source callback that synchronously returns Handled or a cancellation result.",
-                                "For .NET objects exposed as raw IDispatch hosts, test named-member lookup and invocation from the real page under the selected .NET and WebView2 runtime. ComVisible, DispId and successful AddHostObjectToScript registration do not establish GetTypeInfo/GetIDsOfNames/Invoke compatibility. Prefer a supported projection or a bridge exercised in that target environment; a callable default member using DISPID_VALUE (0) requires matching managed and JavaScript contracts and is not a universal COM fix.",
-                                "For consumed synchronous callbacks, preserve the combined Handled/cancellation result instead of overwriting an earlier handler's decision. Do not re-enter WebView2, synchronously wait for script, or perform work requiring nested native message processing before the host callback returns; queue that work on the owning UI dispatcher.",
-                                "Scope initialization and event subscriptions to the live control/document. Detach handlers and reject stale callbacks on close/replacement; exercise edit-to-preview, reverse updates, callbacks, and close/reopen without duplicate events or an endless loading state. Drive real keyboard/editor input through the page into the managed consumer and check callback results and browser default actions, not only initialization."
-                            ],
-                            Risks = ["A navigated WebView or a registered host object can still fail named-member discovery on first input; a visible editor shell does not prove bidirectional state, callbacks, default actions, deployed assets or correct teardown."]
-                        }
-                    ],
-                    ForbiddenShortcuts =
-                    [
-                        "Do not delete a dependency or linked item solely to obtain a clean build.",
-                        "Do not substitute a similarly named package without comparing the consumed contract.",
-                        "Do not keep target project references to source-checkout or machine-specific paths.",
-                        "Do not replace a real dependency with an empty feature, no-op implementation or type-shaped shim.",
-                        "Do not silently replace synchronous cancellation or return semantics with fire-and-forget asynchronous messages.",
-                        "Do not treat ComVisible/IDispatch declarations, successful AddHostObjectToScript registration, or a WebView ready event as proof that JavaScript can invoke the bridge.",
-                        "Do not swallow a bridge error, return fabricated success, or remove a consumed callback merely to keep the application running."
-                    ],
-                    CompletionConditions =
-                    [
-                        "Every source package and project reference has a recorded target compatibility decision.",
-                        "Every consumed dependency contract is implemented by the selected target dependency, adapter, port, or equivalent.",
-                        "Exercise affected binding directions, awaited results, callbacks, errors and close/reopen lifetimes against the source contract. Build success and UIA reachability alone do not prove these behaviors; record untested behavior explicitly.",
-                        "For browser-backed ports, record real-page input reaching the managed consumer, synchronous handled/cancellation results and browser default actions where consumed, and evidence that deployed runtime assets match the selected fresh build output. Behavior not exercised remains an explicit unverified handoff.",
-                        "The target project graph is contained and the analyzer-enabled build succeeds."
-                    ],
-                    CompletionChecks =
-                    [
-                        new()
-                        {
-                            Id = "dependency-contract-review",
-                            Summary =
-                                "Review the target implementation of each consumed source dependency contract.",
-                            VerificationKind = "dependency-contract-review",
-                            Target = "dependencyAnalysis",
-                            Expected =
-                                "The selected target dependency, adapter, or port preserves consumed members, events, errors, and ownership behavior; source declarations remain unchanged. For browser-backed ports, review real-page bridge invocation, handled/default-action results and fresh build/deployment asset provenance; explicitly hand off behavior not exercised."
-                        },
-                        new()
-                        {
-                            Id = "target-project-graph-contained",
-                            Summary =
-                                "The target project graph has no incomplete ownership or portability issue.",
-                            VerificationKind = "report-field",
-                            Target = "mechanicalVerification.targetProjectGraph.status",
-                            Expected = "passed"
-                        },
-                        new()
-                        {
-                            Id = "target-build-passed",
-                            Summary =
-                                "The analyzer-enabled target build succeeds after dependency decisions.",
-                            VerificationKind = "build-attestation",
-                            Target = "target-build",
-                            Expected = "passed"
-                        }
-                    ]
-                }
+                Guidance = CreateDependencyRepairGuidance(
+                    sourceRoot, targetRoot, sourceFiles, dependencyAnalysis, locations)
             };
-            var guidance = todo.Guidance!;
-            guidance.Classification!.DiscriminatingTests.Add(
-                "If backing is unknown, inspect the implementation and runtime assets associated with the cited dependency consumer before choosing a native or browser-specific port. A package/control name, or an unrelated WebView elsewhere in the application, does not establish browser backing.");
-            if (browserAssociatedTypes.Count == 0)
-            {
-                guidance.CandidateStrategies.RemoveAll(strategy => strategy.Id == "port-browser-backed-control");
-                guidance.ForbiddenShortcuts.RemoveAll(shortcut =>
-                    shortcut.Contains("ComVisible/IDispatch", StringComparison.Ordinal)
-                    || shortcut.Contains("bridge error", StringComparison.Ordinal));
-                guidance.CompletionConditions.RemoveAll(condition => condition.StartsWith("For browser-backed ports,", StringComparison.Ordinal));
-                guidance.CompletionChecks.Single(check => check.Id == "dependency-contract-review").Expected =
-                    "The selected target dependency, adapter, or port preserves consumed members, events, errors, and ownership behavior; source declarations remain unchanged. Explicitly hand off behavior not exercised.";
-            }
-            else
-            {
-                guidance.CandidateStrategies.Single(strategy => strategy.Id == "port-browser-backed-control").Preconditions.Insert(0,
-                    $"Associated browser API syntax was found for [{string.Join("; ", browserAssociatedTypes)}]; confirm these consumers' implementation and asset ownership before selecting this route.");
-            }
-            return todo;
         }
 
         private static MigrationTodo CreateManifestTodo(
@@ -870,26 +482,15 @@ public static partial class MechanicalMigration
             };
 
         private static MigrationTodo CreateWindowingResidualTodo(
-            List<MigrationLocation> locations) => new()
+            List<WindowCurrentUse> uses) => new()
             {
                 Id = "UWMIG007",
                 Category = "windowing",
                 Priority = "required",
                 Summary = "Replace confirmed platform Window.Current with an explicit owner",
                 Reason = "The correct replacement depends on the operation's window, lifetime and coordinate contract, not on a process-wide active-window guess.",
-                Locations = locations,
-                Guidance = new MigrationRepairGuidance
-                {
-                    ReasonCode = "window-current-requires-explicit-owner",
-                    Facts = [new() { Id = "window-current-residual-detected", Summary = "Target source contains a confirmed platform Window.Current receiver.", Locations = locations }],
-                    CandidateStrategies =
-                [
-                    new() { Id = "pass-owning-window", Summary = "Carry the owning Window through the existing composition boundary.", Preconditions = ["The affected UI flow's owner is known."], Actions = ["Pass the live owner without imposing a new navigation/MVVM architecture."], Risks = ["A cached stale Window retains closed UI or routes work to the wrong window."] },
-                    new() { Id = "use-app-window-or-xaml-root", Summary = "Choose the narrower AppWindow, HWND or XamlRoot contract only when it matches intent.", Preconditions = ["The operation's required behavior is defined."], Actions = ["Resolve the narrower contract from the actual owner."], Risks = ["These contracts are not interchangeable."] }
-                ],
-                    ForbiddenShortcuts = ["Do not introduce a process-wide Window singleton unless the application is proven to be permanently single-window.", "Do not select an arbitrary active window when ownership is ambiguous."],
-                    CompletionConditions = ["No incompatible platform Window.Current remains.", "Every affected path uses its actual live owner and preserves lifecycle behavior."]
-                }
+                Locations = uses.Select(use => use.Location).ToList(),
+                Guidance = CreateWindowingRepairGuidance(uses)
             };
 
         private static MigrationTodo CreateWindowSizingResidualTodo(
@@ -934,7 +535,7 @@ public static partial class MechanicalMigration
                             [
                                 "Read the consuming element's XamlRoot.RasterizationScale on its UI thread after it is attached and loaded; XamlRoot can be null in a constructor. For capture, also wait for nonzero arranged ActualWidth/ActualHeight and preserve the source's readiness/error behavior.",
                                 "If scale feeds RenderTargetBitmap, trace ActualWidth/ActualHeight through the selected RenderAsync overload and preserve the source's rounding and single DIP-to-pixel conversion; do not apply scale twice or silently substitute native rendering dimensions.",
-                                "Await RenderAsync before GetPixelsAsync. Pass the actual bitmap.PixelWidth and bitmap.PixelHeight to BitmapEncoder, not assumed request dimensions: texture limits can shrink the result. Preserve the source's pixel format, alpha mode, DPI metadata, asynchronous errors and real file output.",
+                                "For RenderTargetBitmap, await RenderAsync before GetPixelsAsync. Use actual bitmap.PixelWidth and bitmap.PixelHeight, not requested dimensions, for the actual pixel consumer (for example CanvasBitmap): texture limits can shrink the result. If that path uses BitmapEncoder, supply those actual dimensions. Preserve the source's applicable pixel format, alpha mode, DPI metadata, asynchronous errors and required memory/stream/sharing/file output; this TODO does not require adding an encoder or file-saving feature.",
                                 "Re-read the live owner's scale for each capture. If the source reacts to DPI changes, preserve that behavior through XamlRoot.Changed and detach handlers when the owner changes or ends."
                             ],
                             Risks = ["A stale or unready XamlRoot selects the wrong scale; double scaling or encoding requested rather than actual pixel dimensions corrupts capture output."]
@@ -961,7 +562,7 @@ public static partial class MechanicalMigration
                     CompletionConditions =
                     [
                         "Resolve original and target type identity, selected SDK/profile, owner, units and update events; record source-specific semantic evidence.",
-                        "For XAML capture consumers, check the actual saved image's dimensions and content at non-100% scale and after relevant DPI/monitor changes; preserve source rounding, readiness, encoding and failure behavior. UIA reachability alone does not verify image pixels."
+                        "For XAML capture consumers, check actual image data's dimensions and content at non-100% scale and after relevant DPI/monitor changes along the actual output path; only require a saved file when file output is part of the source contract. A temporary diagnostic export is evidence, not a required application feature. Preserve source rounding, readiness, applicable encoding and failure behavior. UIA reachability alone does not verify pixels; explicitly leave unexercised image or sharing behavior unverified."
                     ]
                 }
             };
