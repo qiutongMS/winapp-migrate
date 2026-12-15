@@ -196,13 +196,17 @@ public static partial class MechanicalMigration
                 .Select(NormalizePath)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var locations = preservedFiles.Select(relative => new MigrationLocation
-                { Path = NormalizePath(Path.Combine(".uwp-source", relative + ".reference")) }).ToList();
+            { Path = NormalizePath(Path.Combine(".uwp-source", relative + ".reference")) }).ToList();
+            List<XElement> languageVersions = [];
             if (sourceProject is not null)
             {
                 var document = XDocument.Load(sourceProject, LoadOptions.SetLineInfo);
+                languageVersions = document.Descendants().Where(element =>
+                    element.Name.LocalName == "LangVersion" && element.Parent?.Name.LocalName == "PropertyGroup").ToList();
                 locations.AddRange(document.Descendants().Where(element =>
                     element.Name.LocalName == "Import" && !IsKnownUwpInfrastructureImport(element)
                     || ClosureRelevantProperties.Contains(element.Name.LocalName)
+                    || languageVersions.Contains(element)
                     || element.Name.LocalName is "Compile" or "Page" or "ApplicationDefinition" or "None"
                         && ReadProjectItemMetadata(element).Any(metadata =>
                             metadata.Name is not ("DependentUpon" or "DesignTime" or "DesignTimeSharedInput" or "AutoGen" or "SubType" or "Visible")
@@ -212,7 +216,24 @@ public static partial class MechanicalMigration
             }
             if (locations.Count == 0)
                 return;
-            report.Todos.Add(CreateSourceBuildContractTodo(locations));
+            var todo = CreateSourceBuildContractTodo(locations);
+            if (languageVersions.Count > 0)
+            {
+                var samples = languageVersions.Take(8).ToList();
+                todo.Guidance!.Facts.Add(new()
+                {
+                    Id = "source-language-version",
+                    Authority = "provisional-detection",
+                    Summary = $"Original entry-project language requirements: showing {samples.Count} of {languageVersions.Count} declaration(s). "
+                        + string.Join("; ", samples.Select(element =>
+                            $"LangVersion='{DependencyExcerpt(element.Value, 240)}' (conditional/Choose={HasConditionalOrChooseContext(element)})"))
+                        + ". Declarations, conditions and expressions are unevaluated; inspect the full source for omitted declarations and imports."
+                        + " Resolve actual target compiler/source-generator requirements, including generated partial implementations. A newer SDK's default language version is not proof of equivalence; do not enable preview blindly or remove generated behavior to silence errors.",
+                    Locations = samples.Select(element => ProjectItemLocation(sourceRoot, sourceProject!, element)).ToList()
+                });
+                todo.Guidance.CompletionConditions.Add("Resolve the cited language-version requirements and required source-generator output against the target compiler; record a supported target setting or equivalent implementation without dropping generated members.");
+            }
+            report.Todos.Add(todo);
         }
     }
 }

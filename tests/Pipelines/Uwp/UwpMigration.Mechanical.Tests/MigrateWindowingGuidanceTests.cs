@@ -11,6 +11,9 @@ public partial class MigrateCommandTests
     [DataRow("object Use() => Window.Current.Compositor;", "use-owned-compositor")]
     [DataRow("void Use(object root) { _ = Window.Current.Content; Window.Current.Content = root; Window.Current.Activate(); }", "bind-window-content-and-activation")]
     [DataRow("void Use() { _ = Window.Current.Dispatcher; _ = Window.Current.DispatcherQueue; }", "resolve-window-dispatcher-owner")]
+    [DataRow("object Use() => Window.Current.CoreWindow.Dispatcher;", "resolve-window-dispatcher-owner")]
+    [DataRow("bool Use() => Window.Current.CoreWindow.Dispatcher.HasThreadAccess;", "resolve-window-dispatcher-owner")]
+    [DataRow("object Use() => Window.Current.CoreWindow.GetKeyState(0);", "pass-owning-window,use-app-window-or-xaml-root")]
     [DataRow("object Use() => Window.Current;", "pass-owning-window,use-app-window-or-xaml-root")]
     public async Task Migrate_WindowingGuidanceSelectsOnlyDetectedOperations(string body, string expectedStrategies)
     {

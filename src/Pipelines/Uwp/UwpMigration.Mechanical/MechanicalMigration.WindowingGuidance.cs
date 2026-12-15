@@ -109,6 +109,8 @@ public static partial class MechanicalMigration
                 "Compositor" => WindowingOperationKind.Composition,
                 "Content" or "Activate" => WindowingOperationKind.ContentAndActivation,
                 "Dispatcher" or "DispatcherQueue" => WindowingOperationKind.DispatcherOwner,
+                "CoreWindow" when access.Parent?.Parent is MemberAccessExpressionSyntax
+                { Name.Identifier.ValueText: "Dispatcher" } => WindowingOperationKind.DispatcherOwner,
                 _ => WindowingOperationKind.Other
             };
 

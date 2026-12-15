@@ -127,7 +127,7 @@ public static partial class MechanicalMigration
                 var className = (string?)document.Root?.Attribute(xaml + "Class");
                 foreach (var element in document.Root?.DescendantsAndSelf() ?? [])
                 {
-                    var name = (string?)element.Attribute(xaml + "Name");
+                    var name = (string?)element.Attribute(xaml + "Name") ?? (string?)element.Attribute("Name");
                     if (name is not null)
                         xamlNames.Add(name);
                     var ns = element.Name.NamespaceName;
@@ -382,7 +382,7 @@ public static partial class MechanicalMigration
                 var alias = imports.FirstOrDefault(item => item.Alias?.Name.Identifier.ValueText == first);
                 if (alias?.Name is { } aliasName)
                     spelling = aliasName.ToString().Replace("global::", "", StringComparison.Ordinal) + spelling[first.Length..];
-                else if (localNames.Contains(first)
+                else if (localNames.Contains(first) || DependencyFrameworkTypeNames.Contains(first)
                     || reference.Ancestors().OfType<TypeDeclarationSyntax>().Any(owner =>
                         owner.TypeParameterList?.Parameters.Any(parameter => parameter.Identifier.ValueText == first) == true))
                     return [];

@@ -860,7 +860,9 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
     }
 
     [TestMethod]
-    public async Task Migrate_DependencyGuidanceFindsAliasedQualifiedAndTypedMemberUsesWithoutLocalLookalikes()
+    [DataRow("Name")]
+    [DataRow("x:Name")]
+    public async Task Migrate_DependencyGuidanceFindsAliasedQualifiedAndTypedMemberUsesWithoutLocalLookalikes(string nameAttribute)
     {
         var source = await CreateUwpSourceAsync("AliasConsumer");
         await WriteAsync(source, "AliasConsumer.csproj", """
@@ -872,6 +874,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         await WriteAsync(source, "Consumers.cs", """
             using Fx = Vendor.Graphics;
             using Effect = Vendor.Graphics.RemoteEffect;
+            using DateTime = Vendor.Graphics.DateTime;
             using Vendor.Graphics;
             using System.Text;
             namespace AliasConsumer
@@ -891,11 +894,27 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
                         local.Amount = 1;
                         return new StringBuilder();
                     }
+                    object Clock() => DateTime.Now.Ticks;
                 }
             }
             namespace Vendor.Graphics
             {
                 class LocalEffect { public int Amount { get; set; } }
+            }
+            """);
+        await WriteAsync(source, "MainPage.xaml", $$"""
+            <Page xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  x:Class="AliasConsumer.FrameworkOnly">
+              <ComboBox {{nameAttribute}}="LanguageOverrideCombo" />
+            </Page>
+            """);
+        await WriteAsync(source, "MainPage.xaml.cs", """
+            using System;
+            namespace AliasConsumer;
+            partial class FrameworkOnly
+            {
+                int Read() => DateTime.Now.Year + LanguageOverrideCombo.Items.Count;
             }
             """);
 
@@ -912,8 +931,11 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         StringAssert.Contains(summaries, "input.Amount");
         StringAssert.Contains(summaries, "effect.Source");
         StringAssert.Contains(summaries, "RemoteEffect.Create");
+        StringAssert.Contains(summaries, "Vendor.Graphics.DateTime");
         Assert.DoesNotContain("LocalEffect", summaries);
         Assert.DoesNotContain("StringBuilder", summaries);
+        Assert.DoesNotContain("FrameworkOnly", summaries);
+        Assert.DoesNotContain("LanguageOverrideCombo", summaries);
     }
 
     [TestMethod]
@@ -1674,7 +1696,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
     }
 
     [TestMethod]
-    public async Task Migrate_ReportsSystemPickerFlowBeforeContractSealing()
+    public async Task Migrate_ReportsSystemPickerOwnerAndDelegatedValidationWithoutContractSealing()
     {
         var source = await CreateUwpSourceAsync("PickerApp");
         await WriteAsync(source, "MainPage.xaml.cs", """
@@ -1709,13 +1731,14 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
             todo.GetProperty("guidance")
                 .GetProperty("reasonCode")
                 .GetString());
-        Assert.IsTrue(todo.GetProperty("guidance")
+        var completion = string.Join(" ", todo.GetProperty("guidance")
             .GetProperty("completionConditions")
             .EnumerateArray()
-            .Any(condition => condition.GetString()!
-                .Contains(
-                    "before seal-contract",
-                    StringComparison.Ordinal)));
+            .Select(condition => condition.GetString()));
+        StringAssert.Contains(completion, "app-owned launch surface and its initiating Window");
+        StringAssert.Contains(completion, "Owner initialization");
+        StringAssert.Contains(completion, "separate human or specialized validation");
+        Assert.DoesNotContain("seal-contract", completion);
     }
 
     [TestMethod]

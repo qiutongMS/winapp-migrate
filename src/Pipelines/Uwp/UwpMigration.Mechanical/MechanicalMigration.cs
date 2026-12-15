@@ -376,7 +376,7 @@ public static partial class MechanicalMigration
 
             // ── 2b. Patch deterministic WinUI 3 project settings ────────────────
             var projectFiles = PatchProjectSettings(targetRoot);
-            AddTargetProfileEvidence(targetRoot, targetProject, report);
+            AddTargetProfileEvidence(sourceRoot, targetRoot, targetProject, report);
             report.Transforms.Add(new MigrationTransform
             {
                 Id = "UWMIG-PROJECT",

@@ -31,6 +31,43 @@ public partial class MigrateCommandTests
     }
 
     [TestMethod]
+    [DataRow("preview", false)]
+    [DataRow("$(CompilerLanguage)", true)]
+    public async Task XamlBuildContract_SourceLanguageRequirementsNeedExplicitReview(string version, bool conditional)
+    {
+        var source = await CreateXamlBuildContractSourceAsync();
+        var document = XDocument.Load(Path.Combine(source.FullName, "XamlContract.csproj"));
+        var ns = document.Root!.Name.Namespace;
+        var group = new XElement(ns + "PropertyGroup", new XElement(ns + "LangVersion", version));
+        if (conditional)
+            group.SetAttributeValue("Condition", "'$(Configuration)' == 'Debug'");
+        document.Root.Add(group);
+        var original = document.ToString();
+        await WriteAsync(source, "XamlContract.csproj", original);
+
+        var (target, exit, output) = await MigrateAsync(source, "language-contract-output", "XamlContractApp");
+
+        Assert.AreEqual(0, exit, output);
+        using var report = await ReadReportAsync(target);
+        var todo = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetString() == "UWMIG018");
+        var location = todo.GetProperty("locations").EnumerateArray().Single();
+        var path = location.GetProperty("path").GetString()!.Replace('/', Path.DirectorySeparatorChar);
+        var evidence = await ReadAsync(target, path);
+        Assert.AreEqual(original, evidence);
+        Assert.AreEqual(original, await ReadAsync(source, "XamlContract.csproj"));
+        StringAssert.Contains(evidence.Split('\n')[location.GetProperty("line").GetInt32() - 1], $"<LangVersion>{version}</LangVersion>");
+        var fact = todo.GetProperty("guidance").GetProperty("facts").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetString() == "source-language-version");
+        StringAssert.Contains(fact.GetProperty("summary").GetString()!, $"LangVersion='{version}' (conditional/Choose={conditional})");
+        var factLocation = fact.GetProperty("locations")[0];
+        Assert.AreEqual(location.GetProperty("path").GetString(), factLocation.GetProperty("path").GetString());
+        Assert.AreEqual(location.GetProperty("line").GetInt32(), factLocation.GetProperty("line").GetInt32());
+        var targetDocument = XDocument.Parse(await ReadAsync(target, "XamlContractApp.csproj"));
+        Assert.IsFalse(targetDocument.Descendants().Any(element => element.Name.LocalName == "LangVersion"));
+    }
+
+    [TestMethod]
     [DataRow("Page", "CustomXamlGenerator")]
     [DataRow("Compile", "MSBuild:Compile")]
     [DataRow("None", "MSBuild:Compile")]

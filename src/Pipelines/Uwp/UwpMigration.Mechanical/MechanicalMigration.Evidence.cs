@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
 // Licensed under the MIT License.
 
+using System.Xml;
 using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -30,7 +31,7 @@ public static partial class MechanicalMigration
                 report.DependencyAnalysis.Status = "incomplete";
         }
 
-        private static void AddTargetProfileEvidence(string targetRoot, string project, MigrationReport report)
+        private static void AddTargetProfileEvidence(string sourceRoot, string targetRoot, string project, MigrationReport report)
         {
             var document = XDocument.Load(project);
             string Property(string name) => document.Descendants().FirstOrDefault(element => element.Name.LocalName == name)?.Value
@@ -41,13 +42,53 @@ public static partial class MechanicalMigration
                 ?? package?.Elements().FirstOrDefault(element => element.Name.LocalName == "Version")?.Value
                 ?? Property("WindowsAppSDKVersion");
             var location = new MigrationLocation { Path = NormalizePath(Path.GetRelativePath(targetRoot, project)) };
-            report.Todos.Add(CreateTargetSupportProfileTodo(
+            var todo = CreateTargetSupportProfileTodo(
                 location,
                 Property("TargetFramework"),
                 Property("TargetPlatformMinVersion"),
                 sdkVersion,
                 Property("WindowsPackageType"),
-                File.Exists(Path.Combine(targetRoot, "Package.appxmanifest"))));
+                File.Exists(Path.Combine(targetRoot, "Package.appxmanifest")));
+            foreach (var relative in new[] { report.Source.ProjectFile, report.ActivationAnalysis.SourceManifest }
+                .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var sourceFile = Path.Combine(sourceRoot, relative);
+                var fact = new MigrationGuidanceFact
+                {
+                    Id = $"source-support-constraints:{todo.Guidance!.Facts.Count}",
+                    Authority = "provisional-detection",
+                    Summary = $"Original source '{relative}' could not be inspected; its support constraints remain unresolved."
+                };
+                todo.Guidance.Facts.Add(fact);
+                if (IsOutsideRoot(relative) || TryFindReparsePointAncestor(sourceFile, out _))
+                    continue;
+                try
+                {
+                    var original = XDocument.Load(sourceFile, LoadOptions.SetLineInfo);
+                    var sourceProject = relative.Equals(report.Source.ProjectFile, StringComparison.OrdinalIgnoreCase);
+                    XNamespace foundation = "http://schemas.microsoft.com/appx/manifest/foundation/windows10";
+                    var declarations = original.Descendants().Where(element => sourceProject
+                        ? element.Parent?.Name.LocalName == "PropertyGroup"
+                            && element.Name.LocalName is "TargetFramework" or "TargetFrameworks" or "TargetPlatformIdentifier"
+                                or "TargetPlatformVersion" or "TargetPlatformMinVersion"
+                        : element.Name == foundation + "TargetDeviceFamily").ToList();
+                    var samples = declarations.Take(8).ToList();
+                    fact.Summary = $"Original source '{relative}': showing {samples.Count} of {declarations.Count} direct support-profile declaration(s). "
+                        + string.Join("; ", samples.Select(element => sourceProject
+                            ? $"{element.Name.LocalName}='{DependencyExcerpt(element.Value, 240)}' (conditional/Choose={HasConditionalOrChooseContext(element)})"
+                            : $"TargetDeviceFamily Name='{DependencyExcerpt((string?)element.Attribute("Name") ?? "<absent>", 120)}', MinVersion='{DependencyExcerpt((string?)element.Attribute("MinVersion") ?? "<absent>", 240)}', MaxVersionTested='{DependencyExcerpt((string?)element.Attribute("MaxVersionTested") ?? "<absent>", 240)}'"))
+                        + ". Declarations are unevaluated; conditions, expressions, imports, referenced projects and missing/omitted declarations require inspection of the full source evidence. Excerpts may be truncated where marked."
+                        + " Project SDK/target versions and manifest MaxVersionTested are not interchangeable with minimum-OS requirements; reconcile conflicts explicitly rather than automatically taking a maximum or retaining the scaffold minimum.";
+                    var evidence = PreserveDependencyContext(sourceRoot, targetRoot, sourceFile, null);
+                    fact.Locations = samples.Count == 0 ? [evidence] : samples
+                        .Select(element => new MigrationLocation { Path = evidence.Path, Line = LineNumber(element) }).ToList();
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or XmlException)
+                {
+                    fact.Summary = $"Original source '{relative}' support-profile inspection was incomplete ({exception.GetType().Name}); its constraints remain unresolved.";
+                }
+            }
+            report.Todos.Add(todo);
         }
 
         private static void RefreshUncertainNamespaceTextTodo(string root, MigrationReport report)

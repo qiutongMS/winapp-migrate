@@ -1022,7 +1022,7 @@ public static partial class MechanicalMigration
                     Risks = ["A wrong owner breaks modality; delegated selection/cancellation require specialized or human validation."]
                 }],
                     ForbiddenShortcuts = ["Do not remove the app-owned surface that launches the picker because PickerHost runs in another process.", "Do not authorize arbitrary external-process windows as migration evidence.", "Do not represent picker selection, cancellation, or restoration as machine-verified UI Surface Parity."],
-                    CompletionConditions = ["The actual picker type and SDK/profile are documented.", "The app-owned launch surface is inventoried before seal-contract.", "Owner initialization follows the resolved API's contract.", "Selection and cancellation behavior are reported as separate human or specialized validation work."]
+                    CompletionConditions = ["The actual picker type and SDK/profile are documented.", "The app-owned launch surface and its initiating Window are identified.", "Owner initialization follows the resolved API's contract.", "Selection and cancellation behavior are reported as separate human or specialized validation work."]
                 }
             };
 
@@ -1130,7 +1130,7 @@ public static partial class MechanicalMigration
                     Locations = [location]
                 }],
                     ForbiddenShortcuts = ["Do not infer universal unsupported APIs from historical documentation.", "Do not make optional MVVM, HTTP, navigation, binding or MessageDialog-to-ContentDialog modernization mandatory.", "Do not change deployment merely to bypass a build or verification failure."],
-                    CompletionConditions = ["Record evaluated SDK/minimum OS/deployment values and check source constraints.", "Verify each feature against that version/profile; packaged/unpackaged activation and versioned background/OAuth/capture or experimental support require their own supported contracts."],
+                    CompletionConditions = ["Record evaluated SDK/minimum OS/deployment values and check source constraints.", "Reconcile source project and manifest declarations with the evaluated target; explain disagreements and any intentional minimum-OS relaxation with evidence. Neither retaining the scaffold default nor copying the highest source version is a compatibility decision.", "Verify each feature against that version/profile; packaged/unpackaged activation and versioned background/OAuth/capture or experimental support require their own supported contracts."],
                     CompletionChecks = [new() { Id = "target-profile-review", Summary = "The actual target profile and source constraints have evidence-backed decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG020", Expected = "terminal-with-evidence" }]
                 }
             };
