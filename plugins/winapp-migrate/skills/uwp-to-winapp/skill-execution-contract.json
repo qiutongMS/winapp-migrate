@@ -6,7 +6,7 @@
     "jsonRequirements": [
       {
         "path": "schemaVersion",
-        "equals": "1.7"
+        "equals": "2.0"
       },
       {
         "path": "source.root",

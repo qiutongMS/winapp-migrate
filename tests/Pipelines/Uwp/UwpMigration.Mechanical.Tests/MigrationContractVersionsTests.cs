@@ -8,7 +8,7 @@ public sealed class MigrationContractVersionsTests
     [TestMethod]
     public void MechanicalReportVersionMatchesQualifiedSchema()
     {
-        Assert.AreEqual("1.7", MigrationContractVersions.MechanicalReport);
+        Assert.AreEqual("2.0", MigrationContractVersions.MechanicalReport);
         Assert.AreEqual(
             MigrationContractVersions.MechanicalReport,
             MigrationReport.CurrentSchemaVersion);

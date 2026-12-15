@@ -179,7 +179,7 @@ internal sealed class UwpTodoCommand : Command
                 "--evidence",
                 "Target-relative evidence that proves the missing migration obligation.");
             var locations = RepeatedOption("--location", "Affected target path.");
-            var affectedStates = RepeatedOption("--affected-surface", "Affected surface-plan ID.");
+            var affectedStates = RepeatedOption("--affected-state", "Affected application or business state; descriptive context, not a surface-plan binding.");
             var affectedFeatures = RepeatedOption("--affected-feature", "Affected feature ID.");
             var touchPaths = RepeatedOption("--touch-path", "Expected implementation path.");
             var conflictKeys = RepeatedOption(

@@ -70,7 +70,8 @@ public static partial class MechanicalMigration
                 [
                     "Every source package and project reference has a recorded target compatibility decision; unresolved declarations remain explicitly unfinished rather than being treated as absent.",
                     "The selected target dependency, adapter or source port preserves its actual consumed contract; review the cited source and directly necessary call sites.",
-                    "The target project graph is contained and the analyzer-enabled build succeeds after the selected implementation is complete.",
+                    "The target project graph has contained references and the required dependency assets; review the current mechanical ownership checks.",
+                    "After recording the integrated first implementation pass, use the development commands for the analyzer-enabled build and record its actual result separately.",
                     "Build success and UIA reachability alone do not prove behavior correctness. Record minimal checks actually performed and behavior not exercised as an explicit unverified handoff; complex automated UI acceptance is not a completion requirement."
                 ],
                 CompletionChecks =
@@ -90,14 +91,6 @@ public static partial class MechanicalMigration
                         VerificationKind = "report-field",
                         Target = "mechanicalVerification.targetProjectGraph.status",
                         Expected = "passed or not-required"
-                    },
-                    new()
-                    {
-                        Id = "target-build-passed",
-                        Summary = "The analyzer-enabled target build succeeds after dependency decisions.",
-                        VerificationKind = "build-attestation",
-                        Target = "target-build",
-                        Expected = "passed"
                     }
                 ]
             };

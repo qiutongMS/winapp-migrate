@@ -70,7 +70,7 @@ public static partial class MechanicalMigration
                         DiscriminatingTests =
                         [
                             "Compare source and target App resources by key, merged-dictionary URI, and override order.",
-                            "Resolve consumed application resources from the launched target."
+                            "During post-implementation development, observe consumed application resources in the launched target and record what remains unexercised."
                         ]
                     },
                     CandidateStrategiesExhaustive = false,
@@ -104,8 +104,8 @@ public static partial class MechanicalMigration
                     ],
                     CompletionConditions =
                     [
-                        "Every source application resource consumed by a reachable target state resolves with equivalent precedence.",
-                        "The actual inventoried startup surface resolves the required application resources."
+                        "Preserve the application resources consumed by source-required content, including lookup keys, dictionary URIs, themes and override precedence.",
+                        "Review the target resource graph in code; record later runtime observations separately and leave unexercised behavior explicitly unverified."
                     ],
                     CompletionChecks =
                     [
@@ -113,17 +113,7 @@ public static partial class MechanicalMigration
                         {
                             Id = "source-resource-contract-review",
                             Summary = "Review resource lookup, theme and override precedence separately from visual structure.",
-                            VerificationKind = "todo-resolution-evidence", Target = "UWMIG001", Expected = "terminal-with-evidence"
-                        },
-                        new()
-                        {
-                            Id = "app-resource-replay-passed",
-                            Summary =
-                                "Bind the actual inventoried startup surface that exposes the required application resources.",
-                            VerificationKind = "surface-binding",
-                            Target = "UWMIG001",
-                            Expected = "passed",
-                            AssertionIds = ["target-reachable", "uia-structure-match"]
+                            VerificationKind = "implementation-review", Target = "UWMIG001", Expected = "source-contract-preserved"
                         }
                     ]
                 }
@@ -410,13 +400,13 @@ public static partial class MechanicalMigration
                     [
                         "Do not copy the UWP manifest over the WinUI package manifest.",
                         "Do not invent unsupported manifest namespaces or interop interfaces.",
-                        "Do not mark activation complete after declaration migration without replaying the activation payload."
+                        "Do not treat declaration migration or a successful launch as proof that activation payloads are correctly consumed."
                     ],
                     CompletionConditions =
                     [
                         "Every source capability and extension has a target declaration, explicit equivalent, or evidence-backed exclusion.",
                         "Every activation category routes its payload to the intended target state.",
-                        "Target manifest verification and activation replay pass."
+                        "Review target declarations and payload routing; record activation observations actually performed after implementation and leave unexercised cases unverified."
                     ],
                     CompletionChecks =
                     [
@@ -429,15 +419,6 @@ public static partial class MechanicalMigration
                             Target = "activationAnalysis",
                             Expected =
                                 "Every source capability and extension has a target declaration, explicit equivalent, or evidence-backed exclusion; each activation category delivers its payload to the intended destination with the source repeat-activation and error behavior."
-                        },
-                        new()
-                        {
-                            Id = "target-build-passed",
-                            Summary =
-                                "The analyzer-enabled target build succeeds after manifest migration.",
-                            VerificationKind = "build-attestation",
-                            Target = "target-build",
-                            Expected = "passed"
                         }
                     ]
                 }
@@ -785,7 +766,7 @@ public static partial class MechanicalMigration
                             Id = "separate-nested-project-ownership",
                             Summary = "Remove accidental entry-project ownership while retaining the nested library's intended items.",
                             Preconditions = ["Evaluated Compile/Page/ApplicationDefinition ownership shows the entry SDK unintentionally including nested project files or generated output."],
-                            Actions = ["Inspect the cited entry and nested projects and all affected item kinds; move the nested project outside the entry default-item root or add active scoped removals/exclusions.", "Keep contained target-relative ProjectReferences and intentional linked-source/non-compilation sharing; rerun uwp verify and build the integrated graph."],
+                            Actions = ["Inspect the cited entry and nested projects and all affected item kinds; move the nested project outside the entry default-item root or add active scoped removals/exclusions.", "Keep contained target-relative ProjectReferences and intentional linked-source/non-compilation sharing; rerun uwp verify, then use uwp dev to build the integrated graph after recording the first implementation pass."],
                             Risks = ["An inactive Remove or an overly broad exclusion can leave the collision or discard legitimate shared source; generated bin/obj files must not become application inputs."]
                         },
                         new()
@@ -798,7 +779,7 @@ public static partial class MechanicalMigration
                         }
                     ],
                     ForbiddenShortcuts = ["Do not delete nested projects, suppress graph checks or globally exclude required source to make the graph pass.", "Do not treat external sample paths as trusted target-owned evidence files or failed evaluation as proof of absence."],
-                    CompletionConditions = ["Current uwp verify reports a passed or not-required target project graph with contained intended ownership.", "The integrated target build preserves required nested-project behavior; graph containment alone does not establish runtime parity."]
+                    CompletionConditions = ["Current uwp verify reports a passed or not-required target project graph with contained intended ownership.", "Implement required nested-project behavior and review its ownership in code; record subsequent integrated build/runtime observations separately, because graph containment alone does not establish runtime correctness."]
                 }
             };
 
@@ -1075,7 +1056,7 @@ public static partial class MechanicalMigration
                     { Id = $"preserved-source-build:{index}", Summary = $"Target-relative reference '{location.Path}' preserves source build intent; it is not an active target build item. Review the original declaration at the cited line before deciding target ownership.", Locations = [location] }).ToList(),
                     CompletionConditions = ["Inspect every preserved declaration/file, retain its intended active or inactive ownership, and implement required custom build behavior in the target without changing the source evidence."],
                     ForbiddenShortcuts = ["Do not compile every preserved file or copy Directory.Build files merely to silence this TODO.", "Do not delete source behavior or change source conditions to manufacture successful accounting."],
-                    CompletionChecks = [new() { Id = "source-build-contract-review", Summary = "The source build declarations have evidence-backed target ownership decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG018", Expected = "terminal-with-evidence" }]
+                    CompletionChecks = [new() { Id = "source-build-contract-review", Summary = "Review the source build declarations and target ownership decisions.", VerificationKind = "implementation-review", Target = "UWMIG018", Expected = "source-contract-preserved" }]
                 }
             };
 
@@ -1101,7 +1082,7 @@ public static partial class MechanicalMigration
                     Facts = [new() { Id = "unchanged-namespace-like-text", Summary = factSummary, Authority = "provisional-detection", Locations = locations }],
                     ForbiddenShortcuts = ["Do not rename business keys, messages, documentation or serialized identities just to clear a namespace substring.", "Do not assume JSON fields named type are reflection contracts."],
                     CompletionConditions = ["Identify actual reflection/type-lookup consumers if any; change only proven platform contracts and preserve serialized compatibility.", "For ordinary business data, resolve with no-change rationale and evidence."],
-                    CompletionChecks = [new() { Id = "type-text-consumer-review", Summary = "Evidence distinguishes business text from runtime type contracts.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG019", Expected = "terminal-with-evidence" }]
+                    CompletionChecks = [new() { Id = "type-text-consumer-review", Summary = "Review the distinction between business text and runtime type contracts.", VerificationKind = "implementation-review", Target = "UWMIG019", Expected = "source-contract-preserved" }]
                 }
             };
         }
@@ -1131,7 +1112,7 @@ public static partial class MechanicalMigration
                 }],
                     ForbiddenShortcuts = ["Do not infer universal unsupported APIs from historical documentation.", "Do not make optional MVVM, HTTP, navigation, binding or MessageDialog-to-ContentDialog modernization mandatory.", "Do not change deployment merely to bypass a build or verification failure."],
                     CompletionConditions = ["Record evaluated SDK/minimum OS/deployment values and check source constraints.", "Reconcile source project and manifest declarations with the evaluated target; explain disagreements and any intentional minimum-OS relaxation with evidence. Neither retaining the scaffold default nor copying the highest source version is a compatibility decision.", "Verify each feature against that version/profile; packaged/unpackaged activation and versioned background/OAuth/capture or experimental support require their own supported contracts."],
-                    CompletionChecks = [new() { Id = "target-profile-review", Summary = "The actual target profile and source constraints have evidence-backed decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG020", Expected = "terminal-with-evidence" }]
+                    CompletionChecks = [new() { Id = "target-profile-review", Summary = "Review the selected target profile and source constraints.", VerificationKind = "implementation-review", Target = "UWMIG020", Expected = "source-contract-preserved" }]
                 }
             };
 
@@ -1149,7 +1130,7 @@ public static partial class MechanicalMigration
                     ReasonCode = "source-reparse-path-not-inspected",
                     Facts = [new() { Id = "opaque-original-source-paths", Summary = $"Original source-root paths not inspected: {string.Join(", ", uninspectedSourcePaths)}. No target file or preserved byte snapshot exists for these paths.", Authority = "provisional-detection" }],
                     CompletionConditions = ["Review the original-source-root paths and provide ordinary contained source files for any required behavior, or an evidence-backed explicit exclusion; do not follow links implicitly."],
-                    CompletionChecks = [new() { Id = "source-inspection-scope-review", Summary = "Opaque source paths have evidence-backed coverage decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG022", Expected = "terminal-with-evidence" }]
+                    CompletionChecks = [new() { Id = "source-inspection-scope-review", Summary = "Review coverage decisions for opaque source paths.", VerificationKind = "implementation-review", Target = "UWMIG022", Expected = "source-contract-preserved" }]
                 }
             };
 
@@ -1217,7 +1198,7 @@ public static partial class MechanicalMigration
                         "Each affected occurrence has an evidence-backed binding decision and the applicable source consumer contract is preserved, or uncertainty is explicitly handed off without a compatibility claim.",
                         "Reuse overlapping window/display/keyboard investigation while preserving every affected operation and owner; reviewing 023 does not clear unrelated mechanical findings."
                     ],
-                    CompletionChecks = [new() { Id = "api-binding-review", Summary = "Actual original/target receiver bindings and required behavior have evidence-backed decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG023", Expected = "terminal-with-evidence" }]
+                    CompletionChecks = [new() { Id = "api-binding-review", Summary = "Review original and target receiver bindings and required behavior.", VerificationKind = "implementation-review", Target = "UWMIG023", Expected = "source-contract-preserved" }]
                 }
             };
 

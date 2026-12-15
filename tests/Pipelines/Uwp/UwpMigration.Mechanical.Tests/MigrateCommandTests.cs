@@ -192,28 +192,12 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         StringAssert.Contains(migrated, "Microsoft.UI.Xaml.Controls");
 
         using var report = await ReadReportAsync(target);
-        Assert.AreEqual("1.7", report.RootElement.GetProperty("schemaVersion").GetString());
+        Assert.AreEqual("2.0", report.RootElement.GetProperty("schemaVersion").GetString());
         Assert.AreEqual("mechanical-migration-complete", report.RootElement.GetProperty("status").GetString());
         Assert.IsTrue(report.RootElement.GetProperty("todos").GetArrayLength() >= 2);
         Assert.IsTrue(report.RootElement.GetProperty("todos").EnumerateArray()
             .All(todo => todo.GetProperty("status").GetString() == "pending"));
-        var validation = report.RootElement.GetProperty("validation");
-        Assert.AreEqual(
-            ".migration-evidence/state-plan.json",
-            validation.GetProperty("statePlan").GetString());
-        Assert.AreEqual(
-            "not-run",
-            validation.GetProperty("sourceBaseline").GetProperty("status").GetString());
-        Assert.AreEqual(
-            ".migration-evidence/source",
-            validation.GetProperty("sourceBaseline").GetProperty("evidenceRoot").GetString());
-        Assert.AreEqual(
-            "not-run",
-            validation.GetProperty("targetReplay").GetProperty("status").GetString());
-        Assert.AreEqual(
-            ".migration-evidence/target",
-            validation.GetProperty("targetReplay").GetProperty("evidenceRoot").GetString());
-        Assert.AreEqual("unverified", validation.GetProperty("parityStatus").GetString());
+        Assert.IsFalse(report.RootElement.TryGetProperty("validation", out _));
         var targetProjectGraph = report.RootElement
             .GetProperty("mechanicalVerification")
             .GetProperty("targetProjectGraph");
@@ -1260,7 +1244,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
 
     [TestMethod]
     [TestCategory("MigrationAcceptance")]
-    public async Task Verify_RefreshesMechanicalStateWithoutChangingBehavioralValidation()
+    public async Task Verify_RefreshesMechanicalStateWithoutChangingDependencyDecisions()
     {
         var source = await CreateUwpSourceAsync("VerifyApp");
         await WriteAsync(source, "MainPage.xaml", "<Page />");
@@ -1273,7 +1257,6 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         var reportNode = JsonNode.Parse(await File.ReadAllTextAsync(
             reportPath,
             TestContext.CancellationToken))!;
-        reportNode["validation"]!["sourceBaseline"]!["status"] = "captured";
         reportNode["dependencyAnalysis"]!["status"] = "resolved";
         await File.WriteAllTextAsync(
             reportPath,
@@ -1290,13 +1273,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         StringAssert.Contains(failedOutput, "verification failed");
         using (var failedReport = await ReadReportAsync(target))
         {
-            Assert.AreEqual(
-                "captured",
-                failedReport.RootElement
-                    .GetProperty("validation")
-                    .GetProperty("sourceBaseline")
-                    .GetProperty("status")
-                    .GetString());
+            Assert.IsFalse(failedReport.RootElement.TryGetProperty("validation", out _));
             Assert.AreEqual(
                 "resolved",
                 failedReport.RootElement
@@ -1318,13 +1295,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         using var passedReport = await ReadReportAsync(target);
         Assert.IsFalse(passedReport.RootElement.GetProperty("todos").EnumerateArray().Any(todo =>
             todo.GetProperty("id").GetString() == "UWMIG011"));
-        Assert.AreEqual(
-            "captured",
-            passedReport.RootElement
-                .GetProperty("validation")
-                .GetProperty("sourceBaseline")
-                .GetProperty("status")
-                .GetString());
+        Assert.IsFalse(passedReport.RootElement.TryGetProperty("validation", out _));
         Assert.AreEqual(
             "resolved",
             passedReport.RootElement
@@ -2322,7 +2293,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         StringAssert.Contains(investigations, "Do not require extra caller/apartment keepalive after a completed copied/serialized handoff that no longer depends on caller-owned objects");
         StringAssert.Contains(investigations, "launcher acceptance is not target handling");
         StringAssert.Contains(investigations, "verify target consumption separately");
-        StringAssert.Contains(investigations, "validation prerequisite, not an application repair or evidence that a source baseline passed");
+        StringAssert.Contains(investigations, "prerequisites for that observation, not an application repair or evidence that unexercised source behavior was verified");
         var completion = string.Join(" ", guidance.GetProperty("completionConditions").EnumerateArray()
             .Select(condition => condition.GetString()));
         StringAssert.Contains(completion, "Leave unexercised activation, race, callback and restore behavior explicitly unverified");

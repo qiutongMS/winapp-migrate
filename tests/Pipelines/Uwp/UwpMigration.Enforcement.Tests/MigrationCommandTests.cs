@@ -241,6 +241,26 @@ public sealed class MigrationCommandTests
         Assert.AreEqual("\"runtime-failed\"", actual["/history/0/failureSignature"]);
     }
 
+    [TestMethod]
+    public async Task DiscoverCommandPreservesBusinessStateContextWithoutSurfaceBindings()
+    {
+        using var fixture = await MigrationTestFixture.CreateAsync();
+
+        var result = await InvokeAsync("discover", fixture.Root.FullName, "DISC001",
+            "--category", "selection", "--priority", "required",
+            "--summary", "Preserve selection behavior.", "--reason", "Selection requires source-preserving dispatch.",
+            "--phase", "implementation", "--signature", "selection-dispatch",
+            "--evidence", "Page.xaml.cs", "--affected-state", "selection-active", "--affected-state", "selection-empty");
+
+        Assert.AreEqual(0, result.ExitCode, result.Output);
+        var todo = JsonNode.Parse(result.Output)!;
+        Assert.AreEqual("selection-active", todo["affectedStates"]![0]!.GetValue<string>());
+        Assert.AreEqual("selection-empty", todo["affectedStates"]![1]!.GetValue<string>());
+        Assert.IsFalse(todo.AsObject().ContainsKey("affectedSurfaces"));
+        var (shown, _) = await ReadPagesAsync("show", fixture.Root.FullName, "DISC001");
+        Assert.AreEqual("\"Preserve selection behavior.\"", shown["/humanValidationItems/0/behavior"]);
+    }
+
     private static async Task<(Dictionary<string, string> Leaves, int Pages)> ReadPagesAsync(params string[] arguments)
     {
         var leaves = new Dictionary<string, string>(StringComparer.Ordinal);

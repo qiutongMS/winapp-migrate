@@ -296,15 +296,6 @@ internal static class MigrationReportStore
             decision.Verification ??= new MigrationProjectItemDecisionVerification();
             decision.Verification.ProjectEvidence ??= [];
         }
-        report.Validation ??= new MigrationValidation();
-        report.Validation.SourceBaseline ??= new MigrationValidationPhase
-        {
-            EvidenceRoot = ".migration-evidence/source"
-        };
-        report.Validation.TargetReplay ??= new MigrationValidationPhase
-        {
-            EvidenceRoot = ".migration-evidence/target"
-        };
     }
 }
 

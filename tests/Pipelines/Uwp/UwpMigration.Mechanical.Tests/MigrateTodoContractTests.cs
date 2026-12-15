@@ -302,7 +302,7 @@ public partial class MigrateCommandTests
             Path.Combine(target.FullName, "migration-report.json"),
             TestContext.CancellationToken));
         Assert.AreEqual(
-            "1.7",
+            "2.0",
             report.RootElement.GetProperty("schemaVersion").GetString());
         Assert.IsFalse(report.RootElement.TryGetProperty("todoGraph", out _));
         var todos = report.RootElement.GetProperty("todos")
@@ -349,13 +349,10 @@ public partial class MigrateCommandTests
             todos["UWMIG004"].GetProperty("category").GetString());
         foreach (var id in new[] { "UWMIG001", "UWMIG004" })
         {
-            var checks = todos[id].GetProperty("guidance").GetProperty("completionChecks").EnumerateArray();
-            var check = checks.Single(check => check.GetProperty("verificationKind").GetString() == "surface-binding");
-            Assert.IsTrue(todos[id].GetProperty("guidance").GetProperty("completionChecks").EnumerateArray()
-                .Any(check => check.GetProperty("verificationKind").GetString() == "todo-resolution-evidence"));
-            Assert.AreEqual("surface-binding", check.GetProperty("verificationKind").GetString());
+            var check = todos[id].GetProperty("guidance").GetProperty("completionChecks").EnumerateArray().Single();
+            Assert.AreEqual("implementation-review", check.GetProperty("verificationKind").GetString());
             Assert.AreEqual(id, check.GetProperty("target").GetString());
-            Assert.AreEqual(0, todos[id].GetProperty("affectedSurfaces").GetArrayLength());
+            Assert.AreEqual(0, todos[id].GetProperty("affectedStates").GetArrayLength());
         }
         Assert.AreEqual(
             "App.xaml",

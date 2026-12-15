@@ -57,16 +57,9 @@ public static partial class MechanicalMigration
                 [
                     new()
                     {
-                        Id = "startup-replay-passed",
-                        Summary = "Bind the actual inventoried initial window/content surface; structure alone does not establish lifecycle behavior.",
-                        VerificationKind = "surface-binding", Target = "UWMIG004", Expected = "passed",
-                        AssertionIds = ["target-reachable", "uia-structure-match"]
-                    },
-                    new()
-                    {
                         Id = "source-startup-contract-review",
                         Summary = "Review source-required startup, applicable payload consumers, owner lifetimes and state ordering. Separate implemented code, minimal observed behavior and unverified behavior; no complex automated UI acceptance is required.",
-                        VerificationKind = "todo-resolution-evidence", Target = "UWMIG004", Expected = "terminal-with-evidence"
+                        VerificationKind = "implementation-review", Target = "UWMIG004", Expected = "source-contract-preserved"
                     }
                 ]
             };
@@ -133,9 +126,9 @@ public static partial class MechanicalMigration
                 Risks = ["Activation argument spellings do not prove a platform API contract; invalid replay plumbing can misdiagnose correct application code."]
             });
             guidance.Classification!.DiscriminatingTests.Add(
-                "Compare implemented payload delivery with source consumers; record any minimal replay actually observed and leave cold/warm paths not exercised unverified. API replay prerequisites are a validation prerequisite, not an application repair or evidence that a source baseline passed.");
+                "Compare implemented payload delivery with source consumers; record any minimal replay actually observed and leave cold/warm paths not exercised unverified. API replay prerequisites are prerequisites for that observation, not an application repair or evidence that unexercised source behavior was verified.");
             guidance.ForbiddenShortcuts.Add(
-                "Do not treat launcher acceptance, a replacement PID or an invalid activation harness as proof of warm target handling, an application defect or a passing source baseline.");
+                "Do not treat launcher acceptance, a replacement PID or an invalid activation harness as proof of warm target handling, an application defect or validated source behavior.");
         }
 
         private static void AppendStartupOwnerLifetimeGuidance(MigrationRepairGuidance guidance, StartupGuidanceCase item)

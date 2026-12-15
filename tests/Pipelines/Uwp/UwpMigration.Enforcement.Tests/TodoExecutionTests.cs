@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using System.Text.Json.Nodes;
+using UwpMigration.Contracts;
 using WinAppMigration.Enforcement;
 
 namespace UwpMigration.Enforcement.Tests;
@@ -131,12 +132,52 @@ public sealed class TodoExecutionTests
         var todo = await TodoExecutionService.DiscoverAsync(
             fixture.Root, "DISC001", "dispatcher", "required", "Preserve UI dispatch.",
             "The migrated callback still needs UI-thread dispatch.", "implementation", "dispatcher-obligation",
-            ["dispatcher-diagnostic.json"], ["Page.xaml.cs"], touchPaths: ["Page.xaml.cs"]);
+            ["dispatcher-diagnostic.json"], ["Page.xaml.cs"],
+            affectedStates: ["selection-active", "selection-empty"], touchPaths: ["Page.xaml.cs"]);
         Assert.AreEqual("dispatcher", todo.Category);
         Assert.AreEqual("discovered", todo.Origin);
         Assert.AreEqual("dispatcher-obligation", todo.Discovery!.Signature);
         CollectionAssert.AreEqual(new[] { "Page.xaml.cs" }, todo.TouchSet.Paths);
-        Assert.AreEqual("DISC001", (await fixture.LoadReportAsync()).Todos.Last().Id);
+        var persisted = (await fixture.LoadReportAsync()).Todos.Last();
+        Assert.AreEqual("DISC001", persisted.Id);
+        CollectionAssert.AreEqual(new[] { "selection-active", "selection-empty" }, persisted.AffectedStates);
+        var pending = await TodoExecutionService.ShowAsync(fixture.Root, "DISC001");
+        Assert.AreEqual("implementation-review", pending.Todo.Guidance!.CompletionChecks.Single().VerificationKind);
+        var handoff = pending.HumanValidationItems.Single();
+        Assert.AreEqual(todo.Summary, handoff.Behavior);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(handoff.ExpectedOutcome));
+        var implemented = await TodoExecutionService.RecordImplementationAsync(
+            fixture.Root, "DISC001", "implemented", "Preserved selection dispatch; runtime behavior remains unverified.");
+        Assert.AreEqual("implemented", implemented.ImplementationStatus);
+        Assert.AreEqual("not-assessed", implemented.VerificationStatus);
+        Assert.AreEqual(handoff.CheckId, implemented.HumanValidationItems.Single().CheckId);
+        Assert.IsFalse(File.Exists(fixture.Path(".migration-evidence/state-plan.json")));
+        Assert.IsFalse(File.Exists(fixture.Path(".migration-evidence/enforcement/build-attestation.json")));
+    }
+
+    [TestMethod]
+    public async Task ReviewHandoffExcludesMechanicalChecksWithoutHidingBehaviorReview()
+    {
+        using var fixture = await MigrationTestFixture.CreateAsync();
+        var report = await fixture.LoadReportAsync();
+        report.Todos[0].Guidance = new MigrationRepairGuidance
+        {
+            ReasonCode = "activation-review",
+            CompletionChecks =
+            [
+                new() { Id = "compatibility", Summary = "Check UWP residuals.", VerificationKind = "target-uwp-compatibility", Target = "target", Expected = "passed" },
+                new() { Id = "graph", Summary = "Check contained project ownership.", VerificationKind = "report-field", Target = "mechanicalVerification.targetProjectGraph.status", Expected = "passed-or-not-required" },
+                new() { Id = "activation", Summary = "Review activation routing.", VerificationKind = "activation-contract-review", Target = "activationAnalysis.contracts", Expected = "Preserve activation payload handling." }
+            ]
+        };
+        await fixture.SaveReportAsync(report);
+
+        var assessment = await TodoExecutionService.ShowAsync(fixture.Root, "UWMIG014");
+
+        var handoff = assessment.HumanValidationItems.Single();
+        Assert.AreEqual("activation", handoff.CheckId);
+        Assert.AreEqual("Review activation routing.", handoff.Behavior);
+        Assert.AreEqual("Preserve activation payload handling.", handoff.ExpectedOutcome);
     }
 
     [TestMethod]

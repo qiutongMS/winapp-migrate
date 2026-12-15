@@ -30,6 +30,22 @@ public sealed class MigrationTodoValidationTests
     }
 
     [TestMethod]
+    public void NormalizeForWrite_PreservesBusinessStatesWithoutGeneratingSurfaceAcceptance()
+    {
+        var todo = Todo("UWMIG001");
+        todo.AffectedStates = ["selection-active", "selection-empty"];
+
+        MigrationReportStore.NormalizeForWrite(Report(todo));
+
+        CollectionAssert.AreEqual(new[] { "selection-active", "selection-empty" }, todo.AffectedStates);
+        var check = todo.Guidance!.CompletionChecks.Single();
+        Assert.AreEqual("implementation-review", check.VerificationKind);
+        Assert.AreEqual(todo.Id, check.Target);
+        Assert.AreEqual("source-contract-preserved", check.Expected);
+        MigrationTodoValidator.ValidatePersisted([todo]);
+    }
+
+    [TestMethod]
     public void NormalizeForWrite_AcceptsDiscoveredTodoWithEvidence()
     {
         var todo = Todo("UWDISC001");

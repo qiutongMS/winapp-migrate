@@ -54,7 +54,7 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
 
         Assert.AreEqual(0, exit, output);
         using var report = await ReadReportAsync(target);
-        Assert.AreEqual("1.7", report.RootElement.GetProperty("schemaVersion").GetString());
+        Assert.AreEqual("2.0", report.RootElement.GetProperty("schemaVersion").GetString());
         var analysis = report.RootElement.GetProperty("activationAnalysis");
         Assert.AreEqual("passed", analysis.GetProperty("status").GetString());
         var contracts = analysis.GetProperty("contracts").EnumerateArray().ToList();
@@ -153,7 +153,6 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
         var reportNode = JsonNode.Parse(await File.ReadAllTextAsync(
             reportPath,
             TestContext.CancellationToken))!;
-        reportNode["validation"]!["sourceBaseline"]!["status"] = "captured";
         var manifestTodo = reportNode["todos"]!.AsArray()
             .Single(todo => todo!["id"]!.GetValue<string>() == "UWMIG002")!;
         manifestTodo["status"] = "resolved";
@@ -196,13 +195,6 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
                     contract.GetProperty("category").GetString() ==
                     "windows.fileTypeAssociation");
             Assert.AreEqual("drifted", drifted.GetProperty("verificationStatus").GetString());
-            Assert.AreEqual(
-                "captured",
-                driftReport.RootElement
-                    .GetProperty("validation")
-                    .GetProperty("sourceBaseline")
-                    .GetProperty("status")
-                    .GetString());
             Assert.AreEqual(
                 "resolved",
                 driftReport.RootElement
@@ -295,10 +287,7 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
         var review = checks.Single(check =>
             check.GetProperty("verificationKind").GetString() == "activation-contract-review");
         StringAssert.Contains(review.GetProperty("expected").GetString()!, "payload");
-        Assert.IsTrue(checks.Any(check =>
-            check.GetProperty("verificationKind").GetString() == "build-attestation"));
-        Assert.IsFalse(checks.Any(check =>
-            check.GetProperty("verificationKind").GetString() is "report-field" or "surface-check"));
+        Assert.HasCount(1, checks);
         var targetManifest = XDocument.Load(
             Path.Combine(target.FullName, "Package.appxmanifest"));
         Assert.IsFalse(targetManifest.Descendants().Any(element =>
@@ -589,6 +578,8 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
     [DataRow("1.3")]
     [DataRow("1.4")]
     [DataRow("1.5")]
+    [DataRow("1.6")]
+    [DataRow("1.7")]
     public async Task Verify_RejectsHistoricalSchemasWithoutChangingReport(string schema)
     {
         var source = await CreateSourceAsync(
@@ -604,7 +595,6 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
             reportPath,
             TestContext.CancellationToken))!;
         report["schemaVersion"] = schema;
-        report["validation"]!["sourceBaseline"]!["status"] = "captured";
         report["dependencyAnalysis"]!["status"] = "resolved";
         report["dependencyAnalysis"]!["issues"]!.AsArray().Add(new JsonObject
         {

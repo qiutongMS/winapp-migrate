@@ -214,45 +214,20 @@ public static class TodoExecutionService
     internal static List<HumanValidationItem> OutOfScopeHandoffs(MigrationTodo todo)
     {
         var checks = todo.Guidance?.CompletionChecks ?? [];
-        var handoffs = checks.Where(check => !TodoCompletionContract.IsMachineCheck(check))
+        return checks.Where(check => !TodoCompletionContract.IsMechanicalCheck(check))
             .Select(check => new HumanValidationItem
             {
                 TodoId = todo.Id,
                 CheckId = check.Id,
-                Behavior = check.VerificationKind is "todo-resolution-evidence" or "report-collection-status" or "report-field"
+                Behavior = check.VerificationKind == "implementation-review"
                     ? todo.Summary : check.Summary,
                 Actions = todo.Guidance?.Classification?.DiscriminatingTests ?? [],
-                ExpectedOutcome = check.VerificationKind is "todo-resolution-evidence" or "report-collection-status" or "report-field"
-                    ? string.Join(" ", todo.Guidance?.CompletionConditions ?? [todo.Reason])
+                ExpectedOutcome = check.VerificationKind == "implementation-review"
+                    && todo.Guidance?.CompletionConditions is { Count: > 0 } conditions
+                    ? string.Join(" ", conditions)
                     : check.Expected,
                 Reason = "Implementation bookkeeping does not verify this behavior; review it separately."
             }).ToList();
-        if (checks.Count == 0)
-            handoffs.Add(new HumanValidationItem
-            {
-                TodoId = todo.Id,
-                CheckId = $"{todo.Id}-scope-review",
-                Behavior = todo.Summary,
-                ExpectedOutcome = todo.Reason,
-                Reason = "No machine-verifiable completion scope is declared; review the source obligation without inventing a surface binding."
-            });
-        if (todo.Guidance?.ReasonCode is "preserved-uwp-resource-contract-requires-merge" or "preserved-uwp-startup-contract-requires-port"
-            && !checks.Any(check => check.VerificationKind == "todo-resolution-evidence" && check.Target == todo.Id))
-        {
-            var resources = todo.Guidance.ReasonCode == "preserved-uwp-resource-contract-requires-merge";
-            handoffs.Add(new HumanValidationItem
-            {
-                TodoId = todo.Id,
-                CheckId = resources ? "source-resource-contract-review" : "source-startup-contract-review",
-                Behavior = todo.Summary,
-                Actions = todo.Guidance.Classification?.DiscriminatingTests ?? [],
-                ExpectedOutcome = resources
-                    ? "Review resource lookup, theme and override precedence against the preserved source."
-                    : "Review launch/activation payloads, ownership, ordering and side effects against the preserved source.",
-                Reason = "The persisted contract lacks separate semantic review; UIA structure does not prove resource or lifecycle behavior."
-            });
-        }
-        return handoffs;
     }
 
     private static MigrationTodo FindTodo(MigrationReport report, string todoId) =>

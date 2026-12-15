@@ -22,15 +22,11 @@ internal static class MigrationTodoValidator
     private static readonly HashSet<string> CompletionVerificationKinds =
         new(
             [
-                "surface-check",
-                "surface-binding",
-                "build-attestation",
                 "target-uwp-compatibility",
-                "report-collection-status",
                 "dependency-contract-review",
                 "activation-contract-review",
                 "report-field",
-                "todo-resolution-evidence"
+                "implementation-review"
             ],
             StringComparer.Ordinal);
 
@@ -170,7 +166,7 @@ internal static class MigrationTodoValidator
         {
             issues.Add(new(
                 "invalid-todo-collection",
-                $"TODO '{owner}' has a null affectedSurfaces or affectedFeatures collection."));
+                $"TODO '{owner}' has a null affectedStates or affectedFeatures collection."));
         }
         ValidateTouchSet(todo.TouchSet, owner, issues);
         ValidateGuidanceShape(todo.Guidance, owner, issues);
@@ -310,17 +306,7 @@ internal static class MigrationTodoValidator
                 !CompletionVerificationKinds.Contains(
                     check.VerificationKind) ||
                 string.IsNullOrWhiteSpace(check.Target) ||
-                string.IsNullOrWhiteSpace(check.Expected) ||
-                check.AssertionIds is null ||
-                check.VerificationKind is "surface-check" or "surface-binding" &&
-                    (check.Expected != "passed" ||
-                     check.AssertionIds.Count == 0 ||
-                     check.AssertionIds.Any(id =>
-                         id is not ("target-reachable" or "uia-structure-match"))) ||
-                check.VerificationKind == "surface-binding" && check.Target != owner ||
-                check.AssertionIds.Any(string.IsNullOrWhiteSpace) ||
-                check.AssertionIds.Distinct(StringComparer.Ordinal).Count() !=
-                    check.AssertionIds.Count))
+                string.IsNullOrWhiteSpace(check.Expected)))
         {
             issues.Add(new(
                 "invalid-completion-check",
@@ -435,41 +421,19 @@ internal static class MigrationTodoValidator
         if (guidance.CompletionConditions.Count == 0)
         {
             guidance.CompletionConditions.Add(
-                "The detected source invariant is implemented by the target and verified for every affected state.");
+                "The target implements the detected source invariant for the affected behavior; review the implementation and report unexercised behavior separately.");
         }
         if (guidance.CompletionChecks.Count == 0)
         {
-            if (todo.AffectedStates.Count > 0)
+            guidance.CompletionChecks.Add(new MigrationCompletionCheck
             {
-                foreach (var stateId in todo.AffectedStates
-                    .Distinct(StringComparer.Ordinal)
-                    .Order(StringComparer.Ordinal))
-                {
-                    guidance.CompletionChecks.Add(new MigrationCompletionCheck
-                    {
-                        Id =
-                            $"{todo.Id.ToLowerInvariant()}-state-{guidance.CompletionChecks.Count + 1}",
-                        Summary =
-                            $"State '{stateId}' preserves the TODO source invariant.",
-                        VerificationKind = "surface-check",
-                        Target = stateId,
-                        Expected = "passed",
-                        AssertionIds = ["target-reachable", "uia-structure-match"]
-                    });
-                }
-            }
-            else
-            {
-                guidance.CompletionChecks.Add(new MigrationCompletionCheck
-                {
-                    Id = $"{todo.Id.ToLowerInvariant()}-resolution-evidence",
-                    Summary =
-                        "The TODO has evidence-backed terminal resolution.",
-                    VerificationKind = "todo-resolution-evidence",
-                    Target = todo.Id,
-                    Expected = "terminal-with-evidence"
-                });
-            }
+                Id = $"{todo.Id.ToLowerInvariant()}-implementation-review",
+                Summary =
+                    "Review the source-preserving implementation and hand off behavior not exercised.",
+                VerificationKind = "implementation-review",
+                Target = todo.Id,
+                Expected = "source-contract-preserved"
+            });
         }
 
         foreach (var fact in guidance.Facts)
@@ -481,10 +445,6 @@ internal static class MigrationTodoValidator
             strategy.Actions ??= [];
             strategy.Preconditions ??= [];
             strategy.Risks ??= [];
-        }
-        foreach (var check in guidance.CompletionChecks)
-        {
-            check.AssertionIds ??= [];
         }
     }
 

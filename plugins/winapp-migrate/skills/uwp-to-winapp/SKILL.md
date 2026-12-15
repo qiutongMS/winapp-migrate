@@ -65,6 +65,8 @@ The first `dev build` or `dev run`, including `--debug-output`, is blocked until
 
 `todo status` and `todo record` read implementation bookkeeping only: `verificationStatus: not-assessed` is not a pass or a failed verification. Do not create a surface plan, bind TODO surfaces, or collect canonical receipts.
 
+Report schema `2.0` separates executable mechanical checks from source-contract review. `implementation-review` and its completion conditions are implementation/review guidance, not a requirement to build or produce acceptance evidence before recording the first pass. Preserve the `show` handoff for behavior that remains unexercised after implementation. When discovering an obligation, repeat `--affected-state` for relevant application/business states; these labels are descriptive context, not surface-plan IDs or generated UI assertions.
+
 ## 3. Build, debug, review and report implementation
 
 After integrating and recording the entire first pass, run the common build, then launch and inspect the app.
