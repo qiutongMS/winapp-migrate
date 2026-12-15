@@ -48,14 +48,21 @@ public sealed class UwpDevelopmentRunner(
         string operation, bool debugOutput, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(options);
-        var files = await UwpWorkspaceStore.LoadReportAsync(target, token);
-        await using var operationLock = await EnforcementStore.AcquireLockAsync(files.Target, token);
-        var project = UwpWorkspaceStore.ResolveTargetProject(files);
-        var arguments = debugOutput
-            ? BuildDiagnosticArguments(project, options)
-            : BuildRunArguments(project, options,
-                operation == "build" ? "--no-launch" : "--detach");
-        await TodoExecutionService.BeginDevelopmentAsync(files.Target, _time.GetUtcNow(), token);
+        target = UwpWorkspaceStore.ResolveTarget(target);
+        await using var operationLock = await EnforcementStore.AcquireDevelopmentLockAsync(target, token);
+        UwpWorkspaceFiles files;
+        string project;
+        List<string> arguments;
+        await using (var stateLock = await EnforcementStore.AcquireLockAsync(target, token))
+        {
+            files = await UwpWorkspaceStore.LoadReportAsync(target, token);
+            project = UwpWorkspaceStore.ResolveTargetProject(files);
+            arguments = debugOutput
+                ? BuildDiagnosticArguments(project, options)
+                : BuildRunArguments(project, options,
+                    operation == "build" ? "--no-launch" : "--detach");
+            await TodoExecutionService.BeginDevelopmentAsync(files, _time.GetUtcNow(), token);
+        }
         var raw = await processRunner.RunAsync(options.WinAppExecutable, files.Target, arguments, token);
         var parsed = WinAppRunResultParser.Parse(raw.Output);
         ProcessIdentity identity = default;
@@ -72,7 +79,7 @@ public sealed class UwpDevelopmentRunner(
             success = false;
             error = "Cannot establish the development launch's live PID and start time.";
         }
-        var result = await SaveOutputAsync(files, operation, raw, token, parsed.ProcessId,
+        var result = await SaveOutputAsync(files, project, operation, raw, token, parsed.ProcessId,
             identity.StartedAt == default ? null : identity.StartedAt);
         result.Success = success;
         result.Error = error;
@@ -89,18 +96,26 @@ public sealed class UwpDevelopmentRunner(
     {
         if (arguments.Count == 0)
             throw new ArgumentException("A WinApp UI command is required.", nameof(arguments));
-        var files = await UwpWorkspaceStore.LoadReportAsync(target, cancellationToken);
-        await using var operationLock = await EnforcementStore.AcquireLockAsync(files.Target, cancellationToken);
-        var (launch, error) = await EnforcementStore.TryLoadAsync<DevelopmentResult>(files.Target, LaunchPath, cancellationToken);
-        if (launch is null || error is not null || !launch.Success ||
-            launch.ArtifactClass != "diagnostic" || launch.Operation != "run" ||
-            launch.TargetRoot != files.Target.FullName || launch.Project != UwpWorkspaceStore.ResolveTargetProject(files) ||
-            launch.ProcessId is not > 0 || launch.ProcessStartedAt is null)
-            throw new InvalidDataException(error ?? "Run uwp dev run before development UI automation.");
+        target = UwpWorkspaceStore.ResolveTarget(target);
+        await using var operationLock = await EnforcementStore.AcquireDevelopmentLockAsync(target, cancellationToken);
+        UwpWorkspaceFiles files;
+        DevelopmentResult launch;
+        ProcessIdentity identity;
+        await using (var stateLock = await EnforcementStore.AcquireLockAsync(target, cancellationToken))
+        {
+            files = await UwpWorkspaceStore.LoadReportAsync(target, cancellationToken);
+            var (record, error) = await EnforcementStore.TryLoadAsync<DevelopmentResult>(files.Target, LaunchPath, cancellationToken);
+            if (record is null || error is not null || !record.Success ||
+                record.ArtifactClass != "diagnostic" || record.Operation != "run" ||
+                record.TargetRoot != files.Target.FullName || record.Project != UwpWorkspaceStore.ResolveTargetProject(files) ||
+                record.ProcessId is not > 0 || record.ProcessStartedAt is null)
+                throw new InvalidDataException(error ?? "Run uwp dev run before development UI automation.");
+            launch = record;
+            identity = new(record.ProcessId.Value, record.ProcessStartedAt.Value);
+        }
         if (!DevelopmentLaunchSeal.VerifyDocument("development-launch",
                 LaunchPayload(launch), launch.Seal, launch.SealPublicKey))
             throw new InvalidDataException("The development launch record is not authentic.");
-        var identity = new ProcessIdentity(launch.ProcessId.Value, launch.ProcessStartedAt.Value);
         if (!_resolver.TryGetProcessIdentity(identity.ProcessId, out var live) || live != identity)
             throw new InvalidDataException("The development process exited or its PID was reused.");
         if (WinAppUiArguments.SingleOption(arguments, "-a", "--app") is not null ||
@@ -130,7 +145,7 @@ public sealed class UwpDevelopmentRunner(
             _resolver.TryGetOwnerIdentity(window.Value, out _) &&
             !WindowBindingResolver.MatchesLiveBinding(_resolver, window.Value, identity, binding))
             throw new InvalidDataException("The development window changed ownership during the UI operation.");
-        return await SaveOutputAsync(files, "ui", raw, cancellationToken);
+        return await SaveOutputAsync(files, launch.Project, "ui", raw, cancellationToken);
     }
 
     private static string LaunchPayload(DevelopmentResult launch) =>
@@ -178,7 +193,7 @@ public sealed class UwpDevelopmentRunner(
         }
     }
 
-    private async Task<DevelopmentResult> SaveOutputAsync(UwpWorkspaceFiles files, string operation,
+    private async Task<DevelopmentResult> SaveOutputAsync(UwpWorkspaceFiles files, string project, string operation,
         EnforcementProcessResult raw, CancellationToken token, int? processId = null, DateTimeOffset? processStart = null)
     {
         var directory = $".migration-evidence/development/{operation}-{Guid.NewGuid():N}";
@@ -190,7 +205,7 @@ public sealed class UwpDevelopmentRunner(
         {
             Operation = operation,
             TargetRoot = files.Target.FullName,
-            Project = UwpWorkspaceStore.ResolveTargetProject(files),
+            Project = project,
             OutputPath = output,
             ErrorPath = error,
             ExitCode = raw.ExitCode,

@@ -217,10 +217,22 @@ public static class EnforcementStore
         return (exception.HResult & 0xFFFF) is 5 or 32 or 33;
     }
 
-    public static async Task<FileStream> AcquireLockAsync(
+    public static Task<FileStream> AcquireLockAsync(
         DirectoryInfo targetRoot,
         TimeSpan? timeout,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        AcquireLockAsync(targetRoot, "enforcement.lock", timeout, cancellationToken);
+
+    internal static Task<FileStream> AcquireDevelopmentLockAsync(
+        DirectoryInfo targetRoot,
+        CancellationToken cancellationToken = default) =>
+        AcquireLockAsync(targetRoot, "development.lock", null, cancellationToken);
+
+    private static async Task<FileStream> AcquireLockAsync(
+        DirectoryInfo targetRoot,
+        string lockName,
+        TimeSpan? timeout,
+        CancellationToken cancellationToken)
     {
         if (!targetRoot.Exists)
         {
@@ -242,7 +254,7 @@ public static class EnforcementStore
             ".locks");
         Directory.CreateDirectory(lockDirectory);
         RejectReparsePoints(targetRoot.FullName, lockDirectory);
-        var lockPath = Path.Combine(lockDirectory, "enforcement.lock");
+        var lockPath = Path.Combine(lockDirectory, lockName);
         var started = DateTimeOffset.UtcNow;
         IOException? lastContention = null;
         while (true)

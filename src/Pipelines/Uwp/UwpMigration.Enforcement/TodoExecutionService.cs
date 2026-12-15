@@ -69,18 +69,18 @@ public static class TodoExecutionService
     }
 
     internal static async Task BeginDevelopmentAsync(
-        DirectoryInfo target, DateTimeOffset startedAt, CancellationToken cancellationToken)
+        UwpWorkspaceFiles files, DateTimeOffset startedAt, CancellationToken cancellationToken)
     {
-        var context = await TodoExecutionProgressStore.LoadBookkeepingAsync(target, cancellationToken);
-        if (context.Progress.FirstDevelopmentStartedAt is not null)
+        var progress = await TodoExecutionProgressStore.LoadProgressAsync(files.Target, cancellationToken);
+        if (progress.FirstDevelopmentStartedAt is not null)
             return;
-        var pending = context.Report.Todos.Where(todo =>
-                !IsImplemented(todo, context.Progress.Todos.SingleOrDefault(item => item.TodoId == todo.Id)))
+        var pending = files.Report.Todos.Where(todo =>
+                !IsImplemented(todo, progress.Todos.SingleOrDefault(item => item.TodoId == todo.Id)))
             .Select(todo => todo.Id).ToArray();
         if (pending.Length > 0)
             throw new InvalidDataException($"{FirstPassImplementation} Pending TODOs: {string.Join(", ", pending)}.");
-        context.Progress.FirstDevelopmentStartedAt = startedAt;
-        await TodoExecutionProgressStore.SaveAsync(target, context.Progress, cancellationToken);
+        progress.FirstDevelopmentStartedAt = startedAt;
+        await TodoExecutionProgressStore.SaveAsync(files.Target, progress, cancellationToken);
     }
 
     public static async Task<TodoExecutionAssessment> RecordImplementationAsync(
@@ -173,6 +173,9 @@ public static class TodoExecutionService
         var normalizedEvidence = NormalizeValues(evidence ?? []);
         if (normalizedEvidence.Count == 0)
             throw new InvalidDataException("A discovered TODO requires at least one evidence path.");
+        target = UwpWorkspaceStore.ResolveTarget(target);
+        await using var enforcementLock =
+            await EnforcementStore.AcquireLockAsync(target, cancellationToken);
         var reportPath = Path.Combine(target.FullName, "migration-report.json");
         await using var reportLock =
             await MigrationReportStore.AcquireTransactionLockAsync(reportPath, cancellationToken);
