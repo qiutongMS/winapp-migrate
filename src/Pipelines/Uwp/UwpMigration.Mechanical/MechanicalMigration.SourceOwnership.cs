@@ -18,6 +18,11 @@ public static partial class MechanicalMigration
                 && Path.GetExtension(file).Equals(".csproj", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.OrdinalIgnoreCase).ToList();
             project = projects.Count == 1 ? projects[0] : null;
             error = string.Empty;
+            if (projects.Count == 0)
+            {
+                error = "Source must contain one top-level C# UWP .csproj entry project. Manifest-only input is not supported.";
+                return false;
+            }
             if (projects.Count > 1)
             {
                 error = "Source must identify one top-level C# UWP application, not a solution or multiple entry projects.";
@@ -69,7 +74,7 @@ public static partial class MechanicalMigration
             }
             if (declaredUap)
                 return true;
-            error = "Source is not a UWP project — provide a top-level UWP manifest or an identified C# UAP entry project.";
+            error = "Source is not a UWP project — provide a C# entry project with a top-level UWP manifest or an explicit UAP declaration.";
             return false;
         }
 

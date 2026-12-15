@@ -25,7 +25,7 @@ Use `winapp-migrate --version` and the relevant command's `--help` to inspect th
 
 ## 1. Create or refresh the deterministic target
 
-Identify the exact entry UWP `.csproj` and pass its containing project directory to `create`. Do not substitute a solution or unrelated repository root.
+Identify the exact entry UWP `.csproj` and pass its containing project directory to `create`. The directory must contain exactly one top-level C# UWP `.csproj`; manifest-only input is not supported. The source project does not need to build or launch. Do not substitute a solution or unrelated repository root.
 
 For a new target:
 

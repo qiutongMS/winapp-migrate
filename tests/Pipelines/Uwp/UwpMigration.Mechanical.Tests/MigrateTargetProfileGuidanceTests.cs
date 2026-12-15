@@ -8,21 +8,18 @@ namespace UwpMigration.Mechanical.Tests;
 public partial class MigrateCommandTests
 {
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task Migrate_TargetProfileCitesConflictingSourceDeclarationsWithoutSelectingMinimum(bool hasProject)
+    public async Task Migrate_TargetProfileCitesConflictingSourceDeclarationsWithoutSelectingMinimum()
     {
         var source = _tempDirectory.CreateSubdirectory("SourceProfile");
-        if (hasProject)
-            await WriteAsync(source, "SourceProfile.csproj", """
-                <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup>
-                    <TargetFramework>uap10.0</TargetFramework>
-                    <TargetPlatformVersion>10.0.22621.0</TargetPlatformVersion>
-                    <TargetPlatformMinVersion>10.0.22621.0</TargetPlatformMinVersion>
-                  </PropertyGroup>
-                </Project>
-                """);
+        await WriteAsync(source, "SourceProfile.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>uap10.0</TargetFramework>
+                <TargetPlatformVersion>10.0.22621.0</TargetPlatformVersion>
+                <TargetPlatformMinVersion>10.0.22621.0</TargetPlatformMinVersion>
+              </PropertyGroup>
+            </Project>
+            """);
         await WriteAsync(source, "Package.appxmanifest", """
             <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
               <Dependencies>
@@ -52,14 +49,11 @@ public partial class MigrateCommandTests
             .GetProperty("summary").GetString()!, "TargetPlatformMinVersion=10.0.17763.0");
         var sourceFacts = facts.Where(fact => fact.GetProperty("id").GetString()!
             .StartsWith("source-support-constraints:", StringComparison.Ordinal)).ToArray();
-        Assert.HasCount(hasProject ? 2 : 1, sourceFacts);
+        Assert.HasCount(2, sourceFacts);
         var summaries = string.Join(" ", sourceFacts.Select(fact => fact.GetProperty("summary").GetString()));
         StringAssert.Contains(summaries, "MinVersion='10.0.10240.0'");
         StringAssert.Contains(summaries, "MaxVersionTested='10.0.22621.0'");
-        if (hasProject)
-            StringAssert.Contains(summaries, "TargetPlatformMinVersion='10.0.22621.0'");
-        else
-            Assert.DoesNotContain("SourceProfile.csproj", summaries);
+        StringAssert.Contains(summaries, "TargetPlatformMinVersion='10.0.22621.0'");
         foreach (var fact in sourceFacts)
         {
             Assert.AreEqual("provisional-detection", fact.GetProperty("authority").GetString());

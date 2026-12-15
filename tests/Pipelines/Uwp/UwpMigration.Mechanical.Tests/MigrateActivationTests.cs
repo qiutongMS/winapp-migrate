@@ -1108,18 +1108,16 @@ public sealed class MigrateActivationTests : MigrateCommandTestBase
     }
 
     [TestMethod]
-    public async Task MigrateAndVerify_ManifestOnlyBaselineKeepsNotRequired()
+    public async Task MigrateAndVerify_ManifestWithoutActivationContractsKeepsNotRequired()
     {
-        var source = _tempDirectory.CreateSubdirectory("ManifestOnlyActivationApp");
-        await WriteAsync(
-            source,
-            "Package.appxmanifest",
+        var source = await CreateSourceAsync(
+            "ManifestWithoutActivationApp",
             SourceManifest(
                 """
                 <uap:Extension Category="windows.appService" />
                 """));
-        var target = NewTarget("manifest-only-activation-output");
-        ArrangeTemplateCreation(target, "ManifestOnlyActivationAppApp");
+        var target = NewTarget("manifest-without-activation-output");
+        ArrangeTemplateCreation(target, "ManifestWithoutActivationAppApp");
 
         var (migrateExit, migrateOutput) = await InvokeMigrateAsync(source, target);
         var (verifyExit, verifyOutput) = await InvokeVerifyAsync(target);

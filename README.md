@@ -36,6 +36,8 @@ winapp-migrate uwp dev ui "<target>" -- list-windows --json
 winapp-migrate uwp dev ui "<target>" -- inspect -w <target-hwnd> --json
 ```
 
+`create` requires exactly one top-level C# UWP `.csproj` in the source directory. Manifest-only input is rejected before target generation. The source project does not need to build or launch.
+
 `verify` checks mechanical inventory, known incompatible contracts, activation declarations, project-item decisions, and target-project ownership. It does not build the app or verify its behavior. `todo record` preserves implementation/failure history and reports `verificationStatus: not-assessed`; it cannot bypass mechanical verification.
 
 `todo status` provides a compact index with per-item `showCommand` entries. `todo show` reads original guidance and history without changing them. Both return bounded pages: follow `nextCommand` until `hasMore` is false instead of printing the whole report. See the [TODO output format](docs/uwp-pipeline.md#todo-implementation-bookkeeping).

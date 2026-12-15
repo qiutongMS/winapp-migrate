@@ -9,7 +9,7 @@ internal sealed class MigrateCommand : Command
     public static Argument<DirectoryInfo> SourceArgument { get; } = new("source")
     {
         Description =
-            "UWP project source folder (contains the .csproj and Package.appxmanifest)."
+            "Source folder containing exactly one top-level C# UWP .csproj. A manifest is optional when the project explicitly declares UAP; manifest-only input is not supported."
     };
 
     public static Option<DirectoryInfo> OutputOption { get; } =

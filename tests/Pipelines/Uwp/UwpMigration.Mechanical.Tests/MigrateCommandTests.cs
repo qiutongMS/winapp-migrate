@@ -133,7 +133,9 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
     }
 
     [TestMethod]
-    public async Task MigrateAndVerify_ManifestOnlySourcePreservesNullProject()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Migrate_ManifestWithoutEntryProjectFailsBeforeCreatingTarget(bool hasNestedProject)
     {
         var source = _tempDirectory.CreateSubdirectory("ManifestOnlySource");
         await WriteAsync(
@@ -151,30 +153,20 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
               </Applications>
             </Package>
             """);
-        var target = NewTarget("manifest-only-output");
+        if (hasNestedProject)
+            await WriteAsync(source, "Library\\Library.csproj", ClassicUwpCsproj);
+        var target = NewTarget(Path.Combine("missing-parent", "manifest-only-output"));
         ArrangeTemplateCreation(target, "ManifestOnlySourceApp");
 
         var (migrateExit, migrateOutput) = await InvokeAsync(
             source,
             target,
             "--quiet");
-        var (verifyExit, verifyOutput) = await InvokeVerifyAsync(target);
-
-        Assert.AreEqual(0, migrateExit, migrateOutput);
-        StringAssert.Contains(
-            migrateOutput,
-            "[WARN] No .csproj found under source");
-        Assert.AreEqual(0, verifyExit, verifyOutput);
-        using var report = await ReadReportAsync(target);
-        Assert.IsFalse(
-            report.RootElement
-                .GetProperty("source")
-                .TryGetProperty("projectFile", out _));
-        var projectItems = report.RootElement
-            .GetProperty("mechanicalVerification")
-            .GetProperty("projectItems");
-        Assert.AreEqual(0, projectItems.GetProperty("sourceItems").GetInt32());
-        Assert.AreEqual(0, projectItems.GetProperty("unresolvedItems").GetArrayLength());
+        Assert.AreEqual(1, migrateExit, migrateOutput);
+        StringAssert.Contains(migrateOutput, "[ERROR] Source must contain one top-level C# UWP .csproj entry project.");
+        StringAssert.Contains(migrateOutput, "Manifest-only input is not supported.");
+        Assert.IsEmpty(FakeDotNet.CommandCalls);
+        Assert.IsFalse(Directory.Exists(target.Parent!.FullName));
     }
 
     [TestMethod]
@@ -2431,7 +2423,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         Assert.AreEqual(1, exit);
         StringAssert.Contains(
             output,
-            "[ERROR] Source is not a UWP project");
+            "[ERROR] Source must contain one top-level C# UWP .csproj entry project.");
         Assert.IsFalse(
             output.Contains("==> winapp-migrate uwp create", StringComparison.Ordinal));
     }
@@ -2780,7 +2772,8 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         var (exit, output) = await InvokeAsync(source, target);
 
         Assert.AreEqual(1, exit);
-        StringAssert.Contains(output, "[ERROR] Source is not a UWP project");
+        StringAssert.Contains(output, "[ERROR] Source must contain one top-level C# UWP .csproj entry project.");
         Assert.IsEmpty(FakeDotNet.CommandCalls);
+        Assert.IsFalse(Directory.Exists(target.FullName));
     }
 }
