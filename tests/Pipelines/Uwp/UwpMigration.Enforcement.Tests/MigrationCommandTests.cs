@@ -56,6 +56,69 @@ public sealed class MigrationCommandTests
     }
 
     [TestMethod]
+    [DataRow("build", false)]
+    [DataRow("run", false)]
+    [DataRow("run", true)]
+    public async Task DevelopmentRawOutputPreservesBothStreamsAndFailureExitCode(string operation, bool debugOutput)
+    {
+        using var fixture = await MigrationTestFixture.CreateAsync();
+        await TodoExecutionService.RecordImplementationAsync(
+            fixture.Root, "UWMIG014", "implemented", "Preserved source behavior.");
+        const string stdout = """{"Error":"Build failed (exit code 7)."}""";
+        const string stderr = "original warning and exception context\r\n";
+        var process = new DevelopmentProcessRunner(new EnforcementProcessResult(7, stdout, stderr));
+        var command = new UwpDevCommand(process);
+        var arguments = new List<string> { operation, fixture.Root.FullName, "--raw-output" };
+        if (debugOutput)
+            arguments.Add("--debug-output");
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+        using var output = new StringWriter();
+        using var errors = new StringWriter();
+        try
+        {
+            Console.SetOut(output);
+            Console.SetError(errors);
+            var parsed = command.Parse(arguments.ToArray());
+            Assert.AreEqual(7, await parsed.InvokeAsync(parsed.InvocationConfiguration, CancellationToken.None));
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+        }
+        Assert.AreEqual(stdout, output.ToString());
+        Assert.AreEqual(stderr, errors.ToString());
+        Assert.HasCount(1, process.Calls);
+    }
+
+    [TestMethod]
+    public async Task DevelopmentCommandReturnsDiagnosticIndexAndArchivesTheCompleteResult()
+    {
+        using var fixture = await MigrationTestFixture.CreateAsync();
+        await TodoExecutionService.RecordImplementationAsync(
+            fixture.Root, "UWMIG014", "implemented", "Preserved source behavior.");
+        var process = new DevelopmentProcessRunner(
+            new EnforcementProcessResult(1, """{"Error":"Build failed."}""", "Page.xaml(16,11): error WMC0010: Invalid member."));
+        var command = new UwpDevCommand(process);
+        var original = Console.Out;
+        using var output = new StringWriter();
+        try
+        {
+            Console.SetOut(output);
+            var parsed = command.Parse(["build", fixture.Root.FullName]);
+            Assert.AreEqual(1, await parsed.InvokeAsync(parsed.InvocationConfiguration, CancellationToken.None));
+        }
+        finally { Console.SetOut(original); }
+        using var document = JsonDocument.Parse(output.ToString());
+        var root = document.RootElement;
+        Assert.AreEqual("WMC0010", root.GetProperty("Diagnostics")[0].GetProperty("code").GetString());
+        Assert.AreEqual("compiler-errors-reported",
+            root.GetProperty("DiagnosticSummary").GetProperty("Status").GetString());
+        Assert.IsTrue(File.Exists(fixture.Path(root.GetProperty("ResultPath").GetString()!)));
+    }
+
+    [TestMethod]
     [DataRow("status", false)]
     [DataRow("status", true)]
     [DataRow("record", false)]
