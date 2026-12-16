@@ -82,4 +82,6 @@ Once the first allowed build/run attempt begins, normal iterative build/run/UI r
 
 Use `dev run --debug-output` for foreground runtime diagnostics. Development commands save diagnostic logs without canonical proofs, automatic screenshots, comparison reports, or acceptance progress. If useful, request a target screenshot explicitly with `dev ui -- screenshot -w <target-hwnd> --output ".migration-evidence\development\target.png"`. It remains diagnostic evidence, not a canonical acceptance receipt.
 
+Development JSON is a bounded diagnostic index, not the full output or a root-cause verdict. Follow `ResultPath` for complete diagnostic groups and `OutputPath`/`ErrorPath` for unchanged stdout/stderr, including warnings and exceptions; `--raw-output` prints the streams unchanged. Check omission/truncation flags. If only a tool-exit error such as `MSB3073` is reported, obtain the underlying compiler diagnostic before choosing a source repair; do not guess from the wrapper failure.
+
 Report actual build/launch results, preserved source behavior, remaining TODOs, and unverified behavioral obligations. `todo record --outcome implemented` records implementation bookkeeping only. Do not invent a surface plan, rewrite pending verification as verified, or claim machine completion. Budget and no-progress stopping belong to the host.

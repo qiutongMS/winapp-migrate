@@ -29,14 +29,17 @@ internal sealed class UwpDevCommand : Command
         var framework = new Option<string?>("--framework");
         var properties = new Option<string[]>("--property") { AllowMultipleArgumentsPerToken = false };
         var debug = new Option<bool>("--debug-output");
-        var raw = new Option<bool>("--raw-output");
+        var raw = new Option<bool>("--raw-output")
+        {
+            Description = "Print the saved stdout/stderr unchanged instead of the diagnostic summary."
+        };
         var arguments = new Argument<string[]>("arguments") { Arity = ArgumentArity.OneOrMore };
         command.Arguments.Add(target);
         command.Options.Add(executable);
+        command.Options.Add(raw);
         if (operation == "ui")
         {
             command.Arguments.Add(arguments);
-            command.Options.Add(raw);
         }
         else
         {
@@ -74,14 +77,14 @@ internal sealed class UwpDevCommand : Command
                         ? await runner.BuildAsync(result.GetValue(target)!, options, token)
                         : await runner.RunAsync(result.GetValue(target)!, options, result.GetValue(debug), token);
                 }
-                if (operation == "ui" && result.GetValue(raw))
+                if (result.GetValue(raw))
                 {
-                    var root = result.GetValue(target)!;
+                    var root = new DirectoryInfo(receipt.TargetRoot);
                     Console.Out.Write(await File.ReadAllTextAsync(Path.Combine(root.FullName, receipt.OutputPath), token));
                     Console.Error.Write(await File.ReadAllTextAsync(Path.Combine(root.FullName, receipt.ErrorPath), token));
                 }
                 else
-                    Console.Out.WriteLine(JsonSerializer.Serialize(receipt, EnforcementStore.JsonOptions));
+                    Console.Out.WriteLine(await UwpDevOutput.SummarizeAsync(receipt, token));
                 return receipt.Success ? 0 : receipt.ExitCode == 0 ? 1 : receipt.ExitCode;
             }
             catch (Exception exception) when (exception is ArgumentException or InvalidDataException or IOException or

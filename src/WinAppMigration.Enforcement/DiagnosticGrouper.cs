@@ -8,7 +8,7 @@ namespace WinAppMigration.Enforcement;
 public static partial class DiagnosticGrouper
 {
     [GeneratedRegex(
-        @"^(?<location>.*?)(?:\((?<line>\d+)(?:,\d+)?\))?\s*:\s*(?<severity>error|warning)\s+(?<code>[A-Za-z]+\d+)\s*:\s*(?<message>.*?)(?:\s+\[.*\])?$",
+        @"^(?:(?<location>.*?)(?:\((?<line>\d+)(?:,\d+){0,3}\))?\s*:\s*)?(?<severity>error|warning)\s+(?<code>[A-Za-z]+\d+)\s*:\s*(?<message>.*?)(?:\s+\[.*\])?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DiagnosticPattern();
 
