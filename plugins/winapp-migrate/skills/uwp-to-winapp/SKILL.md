@@ -33,11 +33,17 @@ For a new target:
 winapp-migrate uwp create "<source-project-directory>" --output "<target>"
 ```
 
+The tool follows literal conditional/transitive project references within the closest source Git workspace; without Git, only the entry directory is in scope. Use `--source-workspace "<directory>"` to explicitly include intended siblings or cross-repository projects. It does not scan every workspace project or run the source. Supported C# and UWP/XAML libraries are already prepared as independent projects under `.migration-projects`; inspect their source-to-target mappings, file inventories and remaining-work facts in `UWMIG003`/`UWMIG018` rather than porting the whole library again or merging its code into the application. Retained conditions, Choose branches and reference metadata are not instructions to activate every branch. Unsupported dependencies and custom build logic still require a real implementation, not a feature-shaped stub.
+
+Supported literal shared-file references already have project-owned copies under `.migration-files/<workspace-relative-path>`, with original logical paths, conditions and item ownership retained. Inspect `sharedFileItems` and remaining-work facts rather than copying all shared folders or adding broad SDK globs. Expressions, unsafe paths, ambiguous resource identities and custom source build controls still require explicit repair; preserved conditional candidates are not proof that all configurations were evaluated.
+
 For an existing target, refresh mechanically owned evidence:
 
 ```powershell
 winapp-migrate uwp verify "<target>"
 ```
+
+For a selected development context, use `verify --configuration Release --architecture x64` and the relevant `--runtime`, `--framework` or repeatable `--property Name=Value` options. Read the recorded evaluation scope: an actual evaluated reference and a candidate-only ownership check are different. Verification does not build, perform build-time framework/platform negotiation, or cover all configurations; no new mandatory build profile is required.
 
 Use `decide-project-item` for report-declared project-item decisions.
 

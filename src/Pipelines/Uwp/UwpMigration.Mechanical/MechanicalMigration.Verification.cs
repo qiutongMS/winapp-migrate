@@ -127,7 +127,18 @@ public static partial class MechanicalMigration
             string targetRoot,
             string targetProject,
             bool applyChanges,
-            ProjectItemEvaluationContext? targetEvaluation = null)
+            ProjectItemEvaluationContext? targetEvaluation = null) =>
+            MigrateSourceProjectItems(sourceRoot, sourceProject, targetRoot, targetProject,
+                applyChanges, targetEvaluation, null);
+
+        private static ProjectItemMigrationResult MigrateSourceProjectItems(
+            string sourceRoot,
+            string? sourceProject,
+            string targetRoot,
+            string targetProject,
+            bool applyChanges,
+            ProjectItemEvaluationContext? targetEvaluation,
+            MigrationDependencyAnalysis? dependencyAnalysis)
         {
             if (sourceProject is null)
             {
@@ -178,6 +189,9 @@ public static partial class MechanicalMigration
             var unresolved = new List<MigrationLocation>();
             var missingTargetItems = new List<MigrationLocation>();
             var decisionRequiredItems = new List<MigrationReviewRequiredProjectItem>();
+            var sharedMappings = dependencyAnalysis?.Projects.FirstOrDefault(project =>
+                Path.GetFullPath(project.Path, sourceRoot).Equals(sourceProject, StringComparison.OrdinalIgnoreCase))?.SharedFileItems ?? [];
+            var sharedAccounted = new List<MigrationProjectItem>();
             foreach (var sourceItemOperation in sourceDocument.Descendants().Where(element =>
                 IsProjectElement(element, element.Name.LocalName)
                 && MigratedProjectItemKinds.Contains(element.Name.LocalName)
@@ -210,6 +224,22 @@ public static partial class MechanicalMigration
                         item.Name.LocalName,
                         out var itemKind))
                 {
+                    continue;
+                }
+                var shared = sharedMappings.FirstOrDefault(mapping => mapping.Id == stableItemIds[item]);
+                if (shared is not null)
+                {
+                    if (SharedFileIsAccounted(sourceProject, dependencyAnalysis!.SourceWorkspace!, targetRoot,
+                        targetDocument, item, shared, applyChanges, targetEvaluation))
+                    {
+                        sharedAccounted.Add(new() { Kind = itemKind, Path = shared.TargetPath, RequiresProjectEntry = true });
+                    }
+                    else
+                    {
+                        AddDecisionRequiredItem(sourceRoot, sourceProject, item, stableItemIds[item], itemKind,
+                            "shared-target-item-drift", shared.TargetPath, unresolved, decisionRequiredItems);
+                        missingTargetItems.Add(new() { Path = shared.TargetPath });
+                    }
                     continue;
                 }
                 if (HasRawCondition(item))
@@ -423,7 +453,7 @@ public static partial class MechanicalMigration
                 Kind = item.Kind,
                 Path = NormalizePath(item.RelativePath),
                 RequiresProjectEntry = item.RequiresProjectEntry
-            }).ToList();
+            }).Concat(sharedAccounted).ToList();
             var explicitItems = migratable
                 .Where(item => item.RequiresProjectEntry)
                 .ToList();
@@ -472,7 +502,7 @@ public static partial class MechanicalMigration
 
                 return new ProjectItemMigrationResult(
                     sourceProjectItems.Count,
-                    migratable.Count - unverifiedTargetEntries,
+                    migratable.Count + sharedAccounted.Count - unverifiedTargetEntries,
                     accountedItems,
                     unresolved,
                     missingTargetItems,
@@ -492,7 +522,7 @@ public static partial class MechanicalMigration
                 }
                 return new ProjectItemMigrationResult(
                     sourceProjectItems.Count,
-                    migratable.Count,
+                    migratable.Count + sharedAccounted.Count,
                     accountedItems,
                     unresolved,
                     missingTargetItems,
@@ -539,7 +569,7 @@ public static partial class MechanicalMigration
             targetDocument.Save(targetProject, SaveOptions.DisableFormatting);
             return new ProjectItemMigrationResult(
                 sourceProjectItems.Count,
-                migratable.Count,
+                migratable.Count + sharedAccounted.Count,
                 accountedItems,
                 unresolved,
                 missingTargetItems,
@@ -893,7 +923,7 @@ public static partial class MechanicalMigration
             var entryEvaluation = itemEvaluation.RawEvaluation ?? MsBuildProjectItemEvaluation.Failure(itemEvaluation.Error ?? "Target item facts are unavailable.");
             if (report.Source.ProjectFile is { } sourceProjectFile)
                 projectItems = MigrateSourceProjectItems(sourceRoot, Path.Combine(sourceRoot, sourceProjectFile),
-                    targetRoot, targetProject, applyChanges: false, itemEvaluation);
+                    targetRoot, targetProject, applyChanges: false, itemEvaluation, report.DependencyAnalysis);
             return await CompleteMechanicalVerificationAsync(
                 targetRoot, targetProject, projectItems, report, evaluator, entryEvaluation,
                 new MigrationFileInventory
@@ -919,6 +949,7 @@ public static partial class MechanicalMigration
             CancellationToken cancellationToken,
             ProjectItemEvaluationContext? projectItemEvaluation = null)
         {
+            RefreshSourceProjects(sourceRoot, sourceProject, targetRoot, targetProject, report);
             projectItemEvaluation ??=
                 await EvaluateProjectItemFactsAsync(
                     targetRoot,
@@ -931,7 +962,8 @@ public static partial class MechanicalMigration
                 targetRoot,
                 targetProject,
                 applyChanges: false,
-                projectItemEvaluation);
+                projectItemEvaluation,
+                report.DependencyAnalysis);
             projectItems = await ReconcileProjectItemDecisionsAsync(
                 sourceRoot,
                 targetRoot,
@@ -969,6 +1001,7 @@ public static partial class MechanicalMigration
                 evaluator,
                 cancellationToken,
                 entryEvaluation);
+            CheckSourceProjectMappings(targetRoot, report, targetProjectGraph);
             RefreshMechanicalTodos(
                 targetRoot,
                 report,

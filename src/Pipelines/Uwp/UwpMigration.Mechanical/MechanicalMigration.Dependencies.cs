@@ -13,9 +13,11 @@ public static partial class MechanicalMigration
     {
         private static MigrationDependencyAnalysis AnalyzeSourceDependencies(
             string sourceRoot,
-            string? sourceProject)
+            string? sourceProject,
+            string? sourceWorkspace = null)
         {
-            var analysis = new MigrationDependencyAnalysis();
+            sourceWorkspace ??= sourceRoot;
+            var analysis = new MigrationDependencyAnalysis { SourceWorkspace = NormalizePath(sourceWorkspace) };
             if (sourceProject is null)
             {
                 analysis.Status = "not-available";
@@ -28,7 +30,9 @@ public static partial class MechanicalMigration
 
             while (pending.TryDequeue(out var projectPath))
             {
-                if (!visited.Add(projectPath) || !File.Exists(projectPath))
+                if (!visited.Add(projectPath) || !File.Exists(projectPath)
+                    || !MigrationPathResolver.TryResolveContainedAbsolutePath(
+                        sourceWorkspace, projectPath, out _, out _, out _))
                 {
                     continue;
                 }
@@ -117,10 +121,10 @@ public static partial class MechanicalMigration
                         ? null
                         : NormalizePath(Path.GetRelativePath(sourceRoot, resolvedPath));
                     var condition = ReadItemCondition(reference);
-                    var hasConditionalContext =
-                        HasConditionalOrChooseContext(reference);
                     analysis.ProjectReferences.Add(new MigrationProjectReference
                     {
+                        SourceDeclaration = reference.ToString(SaveOptions.DisableFormatting),
+                        SourceContext = DescribeSourceContext(reference),
                         Include = include,
                         ResolvedPath = relativeResolvedPath,
                         SourceProject = relativeProject,
@@ -128,8 +132,9 @@ public static partial class MechanicalMigration
                         Condition = condition,
                         ResolutionStatus = resolvedPath is null
                             ? "unresolved"
-                            : hasConditionalContext
-                                ? "unresolved-condition"
+                            : !MigrationPathResolver.TryResolveContainedAbsolutePath(
+                                sourceWorkspace, resolvedPath, out _, out _, out _)
+                                ? "outside-workspace-or-unsafe"
                             : File.Exists(resolvedPath)
                                 ? "resolved"
                                 : "missing",
@@ -137,9 +142,10 @@ public static partial class MechanicalMigration
                             && IsOutsideRoot(relativeResolvedPath)
                     });
 
-                    if (!hasConditionalContext
-                        && resolvedPath is not null
-                        && File.Exists(resolvedPath))
+                    if (resolvedPath is not null
+                        && File.Exists(resolvedPath)
+                        && MigrationPathResolver.TryResolveContainedAbsolutePath(
+                            sourceWorkspace, resolvedPath, out _, out _, out _))
                     {
                         pending.Enqueue(resolvedPath);
                     }
@@ -168,6 +174,14 @@ public static partial class MechanicalMigration
                     : "review-required";
             return analysis;
         }
+
+        private static string DescribeSourceContext(XElement item) =>
+            string.Join(" > ", item.Ancestors().Reverse().Select(ancestor =>
+                ancestor.Name.LocalName
+                + (ancestor.Attribute("Condition") is { } condition ? $" Condition={condition.Value}" : "")
+                + (ancestor.Name.LocalName == "Choose"
+                    ? $" branches={string.Join("; ", ancestor.Elements().Select(branch => $"{branch.Name.LocalName}:{(string?)branch.Attribute("Condition")}"))}"
+                    : "")));
 
         private static List<string> ReadTargetFrameworks(XDocument document)
         {
@@ -228,7 +242,7 @@ public static partial class MechanicalMigration
         private static string? ResolveProjectReference(string projectPath, string include)
         {
             if (string.IsNullOrWhiteSpace(include)
-                || include.Contains(';')
+                || include.IndexOfAny([';', '%']) >= 0
                 || include.IndexOfAny(['*', '?']) >= 0
                 || include.Contains("$(", StringComparison.Ordinal)
                 || include.Contains("@(", StringComparison.Ordinal)

@@ -29,7 +29,7 @@ public static partial class MechanicalMigration
         {
             var facts = new List<MigrationGuidanceFact>();
             var cases = AnalyzeDependencyGuidanceCases(sourceRoot, targetRoot, analysis, facts);
-            if (facts.Count == 0)
+            if (analysis.PackageReferences.Count == 0 && analysis.ProjectReferences.Count == 0 && analysis.Issues.Count == 0)
             {
                 facts.Add(new()
                 {
@@ -175,7 +175,8 @@ public static partial class MechanicalMigration
                 facts.Add(new()
                 {
                     Id = id,
-                    Summary = $"Project reference '{reference.Include}' from '{reference.SourceProject}' resolves as '{reference.ResolvedPath ?? "<unresolved>"}' with resolution '{reference.ResolutionStatus}', compatibility '{reference.CompatibilityStatus}', and outsideSourceRoot={reference.OutsideSourceRoot.ToString().ToLowerInvariant()}.",
+                    Summary = $"Project reference '{reference.Include}' from '{reference.SourceProject}' resolves as '{reference.ResolvedPath ?? "<unresolved>"}' with resolution '{reference.ResolutionStatus}', compatibility '{reference.CompatibilityStatus}', and outsideSourceRoot={reference.OutsideSourceRoot.ToString().ToLowerInvariant()}. "
+                        + $"Condition '{reference.Condition ?? "<none>"}'; declaration context '{reference.SourceContext}'. This is a candidate declaration, not proof that the reference is enabled.",
                     Locations = DependencyDeclarationLocations(sourceRoot, targetRoot, reference.SourceProject, reference.Line)
                 });
                 var inspected = reference.ResolutionStatus == "resolved"
@@ -183,6 +184,18 @@ public static partial class MechanicalMigration
                 cases.Add(new(inspected ? DependencyGuidanceCaseKind.SourceLibraryPort : DependencyGuidanceCaseKind.Unresolved,
                     reference.ResolvedPath ?? reference.Include, id));
             }
+            foreach (var project in analysis.Projects.Where(project => project.TargetProject is not null
+                || project.RemainingWork.Count > 0))
+                facts.Add(new()
+                {
+                    Id = $"source-project-migration:{project.Path}",
+                    Summary = $"Candidate source project '{project.Path}': {project.MigrationStatus}; target '{project.TargetProject ?? "<not-migrated>"}'. "
+                        + $"Copied {project.Inventory?.CopiedFiles ?? 0} local files and "
+                        + $"{project.SharedFileItems.Select(item => item.TargetPath).Distinct(StringComparer.OrdinalIgnoreCase).Count()} shared files. "
+                        + string.Join(" ", project.RemainingWork)
+                        + " Review the mechanically prepared project instead of porting it again; retained conditions are not proof that every configuration was evaluated.",
+                    Locations = project.TargetProject is null ? [] : [new() { Path = project.TargetProject }]
+                });
             foreach (var (issue, index) in analysis.Issues.OrderBy(issue => issue.SourceProject, StringComparer.Ordinal)
                 .ThenBy(issue => issue.Kind, StringComparer.Ordinal).Select((issue, index) => (issue, index)))
             {

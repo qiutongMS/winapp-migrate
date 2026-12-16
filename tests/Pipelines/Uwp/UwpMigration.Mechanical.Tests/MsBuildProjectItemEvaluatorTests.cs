@@ -11,6 +11,34 @@ namespace UwpMigration.Mechanical.Tests;
 public class MsBuildProjectItemEvaluatorTests : BaseCommandTests
 {
     [TestMethod]
+    public async Task EvaluateAsync_ForwardsEscapedContextToEvaluationAndDuplicateValidation()
+    {
+        var directory = _tempDirectory.CreateSubdirectory("Context");
+        var assets = Path.Combine(directory.FullName, "project.assets.json");
+        await File.WriteAllTextAsync(assets, """{"packageFolders":{},"libraries":{}}""", TestContext.CancellationToken);
+        var runner = new FakeProcessRunner
+        {
+            RunDotnetArgumentListHandler = arguments =>
+                arguments.Contains($"--target:{MsBuildProjectItemEvaluator.DuplicatePriItemsTarget}")
+                    ? (0, string.Empty, string.Empty) : (0, EmptyEvaluation(assets), string.Empty)
+        };
+        var properties = new Dictionary<string, string> { ["Configuration"] = "Release", ["Flavor"] = "$(Literal);One,Two%Three" };
+        var evaluator = new MsBuildProjectItemEvaluator(runner);
+
+        var evaluation = await evaluator.EvaluateAsync(new FileInfo(Path.Combine(directory.FullName, "App.csproj")),
+            properties, TestContext.CancellationToken);
+
+        Assert.IsTrue(evaluation.Succeeded, evaluation.Error);
+        Assert.AreEqual(properties["Flavor"], evaluation.GlobalProperties["Flavor"]);
+        Assert.HasCount(2, runner.ArgumentListInvocations);
+        foreach (var invocation in runner.ArgumentListInvocations)
+        {
+            CollectionAssert.Contains(invocation.ToList(), "--property:Configuration=Release");
+            CollectionAssert.Contains(invocation.ToList(), "--property:Flavor=%24%28Literal%29%3BOne%2CTwo%25Three");
+        }
+    }
+
+    [TestMethod]
     public async Task EvaluateAsync_QueriesAllKindsAndReturnsFullPaths()
     {
         var projectDirectory =

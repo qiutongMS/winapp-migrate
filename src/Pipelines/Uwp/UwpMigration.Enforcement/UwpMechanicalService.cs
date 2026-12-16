@@ -12,7 +12,11 @@ namespace UwpMigration.Enforcement;
 
 public sealed class UwpMechanicalService(IMsBuildProjectItemEvaluator evaluator)
 {
-    public sealed record VerificationRequest(DirectoryInfo Target, string? TargetProject = null);
+    public sealed record VerificationRequest(DirectoryInfo Target, string? TargetProject = null)
+    {
+        public IReadOnlyDictionary<string, string> GlobalProperties { get; init; } =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    }
 
     public sealed record ProjectItemDecisionRequest(
         DirectoryInfo Target, string Item, string Strategy, string Rationale,
@@ -23,7 +27,12 @@ public sealed class UwpMechanicalService(IMsBuildProjectItemEvaluator evaluator)
     public Task<MigrationReport> VerifyAsync(
         VerificationRequest request, CancellationToken cancellationToken = default) =>
         WithWorkspaceAsync(request.Target, request.TargetProject, Operation.Verify,
-            workspace => VerifyAndSaveAsync(workspace, cancellationToken), cancellationToken);
+            async workspace =>
+            {
+                var evaluation = await MechanicalMigration.Engine.EvaluateProjectItemFactsAsync(
+                    workspace.TargetRoot, workspace.TargetProject, evaluator, request.GlobalProperties, cancellationToken);
+                return await VerifyAndSaveAsync(workspace, cancellationToken, evaluation);
+            }, cancellationToken);
 
     public Task<ProjectItemDecisionResult> DecideProjectItemAsync(
         ProjectItemDecisionRequest request, CancellationToken cancellationToken = default) =>

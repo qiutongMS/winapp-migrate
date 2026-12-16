@@ -38,7 +38,13 @@ winapp-migrate uwp dev ui "<target>" -- inspect -w <target-hwnd> --json
 
 `create` requires exactly one top-level C# UWP `.csproj` in the source directory. Manifest-only input is rejected before target generation. The source project does not need to build or launch.
 
+Literal project references, including conditional and transitive references, are discovered inside the source Git workspace without enabling their conditions. Supported C# and UWP/XAML libraries become independent projects under `.migration-projects`; their files are not merged into the entry application. Use `--source-workspace "<directory>"` to explicitly include siblings without Git or a dependency in another repository. The tool reads referenced project directories, not every project in the workspace; unresolved paths, unsupported project types and custom build logic remain explicit TODOs.
+
+Explicit literal shared-file references inside that workspace are copied into each owning project's `.migration-files/<workspace-relative-path>`, retaining supported item metadata, conditions and Choose branches without SDK default-glob activation. Shared resources require explicit logical/output identities. Dynamic paths, unsafe traversal, conflicting destinations and unmodeled source build controls remain TODOs; source imports and targets are not executed to guess their effects.
+
 `verify` checks mechanical inventory, known incompatible contracts, activation declarations, project-item decisions, and target-project ownership. It does not build the app or verify its behavior. `todo record` preserves implementation/failure history and reports `verificationStatus: not-assessed`; it cannot bypass mechanical verification.
+
+Use `verify --configuration Release --architecture x64` and, when needed, `--framework`, `--runtime` or repeatable `--property Name=Value` for a specific evaluation context. The report distinguishes evaluated references from candidate-only ownership checks. A pass never means that every configuration was evaluated or that the build-time framework/platform negotiation succeeded.
 
 `todo status` provides a compact index with per-item `showCommand` entries. `todo show` reads original guidance and history without changing them. Both return bounded pages: follow `nextCommand` until `hasMore` is false instead of printing the whole report. See the [TODO output format](docs/uwp-pipeline.md#todo-implementation-bookkeeping).
 
