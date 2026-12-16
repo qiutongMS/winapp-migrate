@@ -52,6 +52,8 @@ Before the first development build/run, implement and record all current TODOs, 
 | Tool-use boundary | [Hook](plugins/winapp-migrate/com.github.copilot/hooks/README.md) | Keep target build/run/UI behind the development gateway |
 | CLI | [Program.cs](src/WinAppMigration.Cli/Program.cs), [UwpCommand.cs](src/WinAppMigration.Cli/Pipelines/Uwp/UwpCommand.cs) | Register commands and invoke pipeline services |
 | Report contracts | [MigrationReport.cs](src/Pipelines/Uwp/UwpMigration.Contracts/MigrationReport.cs) | Inventory, declarations, project decisions, TODO guidance, mechanical verification |
+| Report preparation | [MigrationReportPreparation.cs](src/Pipelines/Uwp/UwpMigration.Mechanical/MigrationReportPreparation.cs) | Explicitly complete report defaults and TODO guidance before persistence |
+| Report storage | [MigrationReportStore.cs](src/Pipelines/Uwp/UwpMigration.Mechanical/MigrationReportStore.cs) | Validate and atomically persist reports without enriching them |
 | Mechanical engine | [MechanicalMigration.cs](src/Pipelines/Uwp/UwpMigration.Mechanical/MechanicalMigration.cs) | Deterministic conversion and current target checks |
 | Mechanical commands | [UwpMechanicalService.cs](src/Pipelines/Uwp/UwpMigration.Enforcement/UwpMechanicalService.cs) | Locking, verification and explicit project-item decisions |
 | TODO bookkeeping | [TodoExecutionService.cs](src/Pipelines/Uwp/UwpMigration.Enforcement/TodoExecutionService.cs) | Implementation history, discoveries and unverified handoffs |

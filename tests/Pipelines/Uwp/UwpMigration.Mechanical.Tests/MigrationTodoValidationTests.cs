@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
 // Licensed under the MIT License.
 
+using System.Text.Json;
 using UwpMigration.Contracts;
 
 namespace UwpMigration.Mechanical.Tests;
@@ -9,12 +10,12 @@ namespace UwpMigration.Mechanical.Tests;
 public sealed class MigrationTodoValidationTests
 {
     [TestMethod]
-    public void NormalizeForWrite_CompletesMechanicalTodoContract()
+    public void Prepare_CompletesMechanicalTodoContract()
     {
         var todo = Todo("UWMIG001");
         var report = Report(todo);
 
-        MigrationReportStore.NormalizeForWrite(report);
+        MigrationReportPreparation.Prepare(report);
 
         Assert.AreEqual("mechanical", todo.Origin);
         Assert.IsNull(todo.Discovery);
@@ -30,12 +31,12 @@ public sealed class MigrationTodoValidationTests
     }
 
     [TestMethod]
-    public void NormalizeForWrite_PreservesBusinessStatesWithoutGeneratingSurfaceAcceptance()
+    public void Prepare_PreservesBusinessStatesWithoutGeneratingSurfaceAcceptance()
     {
         var todo = Todo("UWMIG001");
         todo.AffectedStates = ["selection-active", "selection-empty"];
 
-        MigrationReportStore.NormalizeForWrite(Report(todo));
+        MigrationReportPreparation.Prepare(Report(todo));
 
         CollectionAssert.AreEqual(new[] { "selection-active", "selection-empty" }, todo.AffectedStates);
         var check = todo.Guidance!.CompletionChecks.Single();
@@ -46,7 +47,7 @@ public sealed class MigrationTodoValidationTests
     }
 
     [TestMethod]
-    public void NormalizeForWrite_AcceptsDiscoveredTodoWithEvidence()
+    public void Prepare_AcceptsDiscoveredTodoWithEvidence()
     {
         var todo = Todo("UWDISC001");
         todo.Origin = "discovered";
@@ -57,26 +58,26 @@ public sealed class MigrationTodoValidationTests
             Evidence = ["runtime/startup.json"]
         };
 
-        MigrationReportStore.NormalizeForWrite(Report(todo));
+        MigrationReportPreparation.Prepare(Report(todo));
 
         Assert.AreEqual("discovered", todo.Origin);
         Assert.AreEqual("runtime", todo.Discovery.Phase);
     }
 
     [TestMethod]
-    public void NormalizeForWrite_RejectsUnknownOrigin()
+    public void Prepare_RejectsUnknownOrigin()
     {
         var todo = Todo("UWMIG001");
         todo.Origin = "generated";
 
         var exception = Assert.ThrowsExactly<InvalidDataException>(() =>
-            MigrationReportStore.NormalizeForWrite(Report(todo)));
+            MigrationReportPreparation.Prepare(Report(todo)));
 
         StringAssert.Contains(exception.Message, "[invalid-todo-origin]");
     }
 
     [TestMethod]
-    public void NormalizeForWrite_RejectsIncompleteDiscovery()
+    public void Prepare_RejectsIncompleteDiscovery()
     {
         var todo = Todo("UWDISC001");
         todo.Origin = "discovered";
@@ -88,13 +89,13 @@ public sealed class MigrationTodoValidationTests
         };
 
         var exception = Assert.ThrowsExactly<InvalidDataException>(() =>
-            MigrationReportStore.NormalizeForWrite(Report(todo)));
+            MigrationReportPreparation.Prepare(Report(todo)));
 
         StringAssert.Contains(exception.Message, "[invalid-todo-discovery]");
     }
 
     [TestMethod]
-    public void NormalizeForWrite_RejectsInvalidRawNodes()
+    public void Prepare_RejectsInvalidRawNodes()
     {
         var invalidLocation = Todo("UWMIG002");
         invalidLocation.Locations = [null!];
@@ -102,7 +103,7 @@ public sealed class MigrationTodoValidationTests
         invalidTouchSet.TouchSet = null!;
 
         var exception = Assert.ThrowsExactly<InvalidDataException>(() =>
-            MigrationReportStore.NormalizeForWrite(Report(
+            MigrationReportPreparation.Prepare(Report(
                 null!,
                 invalidLocation,
                 invalidTouchSet)));
@@ -113,7 +114,7 @@ public sealed class MigrationTodoValidationTests
     }
 
     [TestMethod]
-    public void NormalizeForWrite_RejectsInvalidClassification()
+    public void Prepare_RejectsInvalidClassification()
     {
         var todo = Todo("UWMIG001");
         todo.Guidance = new MigrationRepairGuidance
@@ -136,7 +137,7 @@ public sealed class MigrationTodoValidationTests
         };
 
         var exception = Assert.ThrowsExactly<InvalidDataException>(() =>
-            MigrationReportStore.NormalizeForWrite(Report(todo)));
+            MigrationReportPreparation.Prepare(Report(todo)));
 
         StringAssert.Contains(
             exception.Message,
@@ -147,7 +148,7 @@ public sealed class MigrationTodoValidationTests
     }
 
     [TestMethod]
-    public void NormalizeForWrite_CompletesCurrentMechanicalGuidance()
+    public void Prepare_CompletesCurrentMechanicalGuidance()
     {
         var todo = Todo("UWMIG001");
         todo.Guidance = new MigrationRepairGuidance
@@ -155,7 +156,7 @@ public sealed class MigrationTodoValidationTests
             ReasonCode = "mechanical-reason"
         };
 
-        MigrationReportStore.NormalizeForWrite(Report(todo));
+        MigrationReportPreparation.Prepare(Report(todo));
 
         Assert.AreEqual("mechanical-reason", todo.Guidance.ReasonCode);
         Assert.IsNotEmpty(todo.Guidance.Facts);
@@ -166,6 +167,64 @@ public sealed class MigrationTodoValidationTests
         Assert.IsNotEmpty(todo.Guidance.ForbiddenShortcuts);
         Assert.IsNotEmpty(todo.Guidance.CompletionConditions);
         Assert.IsNotEmpty(todo.Guidance.CompletionChecks);
+    }
+
+    [TestMethod]
+    public async Task ReportStore_WritesValidGuidanceWithoutEnrichingIt()
+    {
+        var todo = Todo("UWMIG001");
+        todo.Guidance = new MigrationRepairGuidance
+        {
+            ReasonCode = "source-contract",
+            CandidateStrategiesExhaustive = true,
+            CompletionChecks =
+            [
+                new()
+                {
+                    Id = "source-review",
+                    Summary = "Review the source implementation.",
+                    VerificationKind = "implementation-review",
+                    Target = todo.Id,
+                    Expected = "source-contract-preserved"
+                }
+            ]
+        };
+        var report = Report(todo);
+        var original = JsonSerializer.Serialize(report, MigrateJsonContext.Default.MigrationReport);
+        var path = Path.GetTempFileName();
+        try
+        {
+            await MigrationReportStore.WriteAtomicAsync(path, report, CancellationToken.None);
+
+            Assert.AreEqual(original, await File.ReadAllTextAsync(path));
+            Assert.AreEqual(original, JsonSerializer.Serialize(report, MigrateJsonContext.Default.MigrationReport));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [TestMethod]
+    public async Task ReportStore_RejectsIncompleteGuidanceWithoutChangingReportOrFile()
+    {
+        var report = Report(Todo("UWMIG001"));
+        var original = JsonSerializer.Serialize(report, MigrateJsonContext.Default.MigrationReport);
+        var path = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(path, "existing report");
+
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+                MigrationReportStore.WriteAtomicAsync(path, report, CancellationToken.None));
+
+            Assert.AreEqual("existing report", await File.ReadAllTextAsync(path));
+            Assert.AreEqual(original, JsonSerializer.Serialize(report, MigrateJsonContext.Default.MigrationReport));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     private static MigrationReport Report(params MigrationTodo[] todos) =>

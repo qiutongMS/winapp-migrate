@@ -44,8 +44,11 @@ internal sealed class MigrationTestFixture : IDisposable
     internal Task<MigrationReport> LoadReportAsync() =>
         MigrationReportStore.LoadAsync(Path("migration-report.json"), CancellationToken.None);
 
-    internal Task SaveReportAsync(MigrationReport report) =>
-        MigrationReportStore.WriteAtomicAsync(Path("migration-report.json"), report, CancellationToken.None);
+    internal async Task SaveReportAsync(MigrationReport report)
+    {
+        MigrationReportPreparation.Prepare(report);
+        await MigrationReportStore.WriteAtomicAsync(Path("migration-report.json"), report, CancellationToken.None);
+    }
 
     public void Dispose() => TestDirectories.Delete(Root);
 }

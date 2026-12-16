@@ -465,6 +465,7 @@ public static partial class MechanicalMigration
             report.Summary.TransformOperations = report.Transforms.Sum(transform => transform.ChangedFiles);
             report.Summary.TodoCategories = report.Todos.Count;
             var reportPath = Path.Combine(targetRoot, "migration-report.json");
+            MigrationReportPreparation.Prepare(report);
             await MigrationReportStore.WriteAtomicAsync(
                 reportPath,
                 report,

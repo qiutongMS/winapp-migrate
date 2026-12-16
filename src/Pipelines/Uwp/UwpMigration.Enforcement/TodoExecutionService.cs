@@ -207,6 +207,7 @@ public static class TodoExecutionService
         };
         report.Todos.Add(todo);
         report.Summary.TodoCategories = report.Todos.Count;
+        MigrationReportPreparation.Prepare(report);
         await MigrationReportStore.WriteAtomicAsync(reportPath, report, cancellationToken);
         return todo;
     }
