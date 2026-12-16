@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "powershell": "& \"${PLUGIN_ROOT}/com.github.copilot/hooks/guard-skill-execution.ps1\" -ContractPath \"${PLUGIN_ROOT}/skills/uwp-to-winapp/skill-execution-contract.json\"",
+        "timeoutSec": 5
+      }
+    ]
+  }
+}

@@ -1,50 +1,87 @@
-# UWP to WinUI 3 migration
+# WinApp Migrate
 
-This repository owns the UWP-to-WinUI 3 migration product: deterministic
-mechanical conversion, versioned migration contracts, semantic workflow
-guidance, and executable enforcement.
+WinApp Migrate moves C# UWP applications to WinUI 3 and the Windows App SDK. It provides an agent Skill, deterministic conversion, source-specific migration TODOs, and target development tools.
 
-The implementation is intentionally separated from the general-purpose
-WinApp CLI and WinUI analyzer:
+The workflow is **mechanical conversion -> parallel first-pass TODO implementation -> integrated build/run -> implementation review and honest handoff**. The first target build/run is blocked until every current TODO has a completed implementation. Independent repairs use concurrent subagents with disjoint ownership when the host supports delegation; the parent integrates and records the first pass before the common build. The product does not perform machine acceptance, source/target UIA comparison, surface planning, or proof-based completion. An implementation label or successful build does not establish application equivalence.
 
-- WinApp CLI provides Windows app build, package, launch, debugging, and UI
-  automation primitives.
-- `Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer` provides static WinUI
-  diagnostics.
-- This repository owns UWP-specific migration state, transformations,
-  verification, evidence, replay, and closure.
-
-## Repository layout
+## How the system fits together
 
 ```text
-plugins/uwp-migration/           Agent Plugins 1.0 package and migration Skill
-src/UwpMigration.Contracts/      Versioned JSON contracts
-src/UwpMigration.Mechanical/     Deterministic migration and verification
-src/UwpMigration.Cli/            `uwp-migrate` command line
-src/UwpMigration.Enforcement/    Phase, evidence, replay, and closure gates (future)
-tests/                           Unit and integration tests
+Agent + UWP Skill
+       |
+       v
+winapp-migrate CLI
+       +--> mechanical conversion and verification --> target + report + TODOs
+       +--> TODO status / show / record / discover --> guidance + implementation history
+       +--> development build / run / UI ------------> released WinApp CLI
+                                                            |
+                                                   diagnostics + live identity
 ```
 
-The mechanical implementation owns schema 1.4 reports, source and dependency
-inventory, activation declarations, safe filesystem handling, deterministic
-XAML and C# transforms, residual findings, target-project graph verification,
-MSBuild item evaluation, and the six explicit project-item decision strategies.
-Report updates are transaction-locked and persisted atomically.
+The Skill owns source understanding and semantic repairs. The mechanical engine inventories files, applies conservative C#/XAML transforms, accounts for project items, and reports remaining obligations. Development commands build and launch the target, save diagnostic output, and constrain UI operations to the recorded live process and its windows. Business, visual, lifecycle, accessibility, and other behavioral equivalence remain separately validated obligations.
 
-The standalone CLI uses System.CommandLine and exposes:
+## Commands
 
-```text
-uwp-migrate create <source> --output <target>
-uwp-migrate migrate <source> --output <target>
-uwp-migrate verify <target>
-uwp-migrate decide-project-item <target> <item> <strategy> <rationale>
+```powershell
+winapp-migrate uwp create "<source-project-directory>" --output "<target>"
+winapp-migrate uwp verify "<target>"
+winapp-migrate uwp decide-project-item "<target>" "<item>" "<strategy>" "<rationale>"
+winapp-migrate uwp todo status "<target>"
+winapp-migrate uwp todo show "<target>" "<todo-id>"
+winapp-migrate uwp todo record "<target>" "<todo-id>" --outcome implemented --summary "<change>"
+winapp-migrate uwp todo discover --help
+winapp-migrate uwp dev build "<target>"
+winapp-migrate uwp dev run "<target>"
+winapp-migrate uwp dev ui "<target>" -- list-windows --json
+winapp-migrate uwp dev ui "<target>" -- inspect -w <target-hwnd> --json
 ```
 
-The mechanical engine depends only on a narrow process runner for
-`dotnet new winui` and `dotnet msbuild`. Enforcement is intentionally not part
-of this milestone.
+`create` requires exactly one top-level C# UWP `.csproj` in the source directory. Manifest-only input is rejected before target generation. The source project does not need to build or launch.
 
-The plugin is currently a preview workflow. It consumes migration-report schema
-1.4 from `uwp-migrate` and keeps behavioral state-plan schema 1.0 separate.
-Released WinApp CLI 0.7 builds, registers, launches, diagnoses, and automates
-apps; it does not provide the UWP-specific migration command.
+`verify` checks mechanical inventory, known incompatible contracts, activation declarations, project-item decisions, and target-project ownership. It does not build the app or verify its behavior. `todo record` preserves implementation/failure history and reports `verificationStatus: not-assessed`; it cannot bypass mechanical verification.
+
+`todo status` provides a compact index with per-item `showCommand` entries. `todo show` reads original guidance and history without changing them. Both return bounded pages: follow `nextCommand` until `hasMore` is false instead of printing the whole report. See the [TODO output format](docs/uwp-pipeline.md#todo-implementation-bookkeeping).
+
+Before the first development build/run, implement and record all current TODOs, including recommended/optional items. `todo status` reports `pendingFirstPass` and `firstDevelopmentStartedAt`. Once the first allowed attempt begins, failures and newly discovered TODOs do not close this one-time gate; normal iterative debugging remains available. This tracks implementation order, not behavioral acceptance.
+
+## Code map
+
+| Area | Entry point | Responsibility |
+|---|---|---|
+| Agent procedure | [Skill](plugins/winapp-migrate/skills/uwp-to-winapp/SKILL.md) | Source-preserving repair and explicit handoff |
+| Tool-use boundary | [Hook](plugins/winapp-migrate/com.github.copilot/hooks/README.md) | Keep target build/run/UI behind the development gateway |
+| CLI | [Program.cs](src/WinAppMigration.Cli/Program.cs), [UwpCommand.cs](src/WinAppMigration.Cli/Pipelines/Uwp/UwpCommand.cs) | Register commands and invoke pipeline services |
+| Report contracts | [MigrationReport.cs](src/Pipelines/Uwp/UwpMigration.Contracts/MigrationReport.cs) | Inventory, declarations, project decisions, TODO guidance, mechanical verification |
+| Report preparation | [MigrationReportPreparation.cs](src/Pipelines/Uwp/UwpMigration.Mechanical/MigrationReportPreparation.cs) | Explicitly complete report defaults and TODO guidance before persistence |
+| Report storage | [MigrationReportStore.cs](src/Pipelines/Uwp/UwpMigration.Mechanical/MigrationReportStore.cs) | Validate and atomically persist reports without enriching them |
+| Mechanical engine | [MechanicalMigration.cs](src/Pipelines/Uwp/UwpMigration.Mechanical/MechanicalMigration.cs) | Deterministic conversion and current target checks |
+| Mechanical commands | [UwpMechanicalService.cs](src/Pipelines/Uwp/UwpMigration.Enforcement/UwpMechanicalService.cs) | Locking, verification and explicit project-item decisions |
+| TODO bookkeeping | [TodoExecutionService.cs](src/Pipelines/Uwp/UwpMigration.Enforcement/TodoExecutionService.cs) | Implementation history, discoveries and unverified handoffs |
+| Target development | [UwpDevelopmentRunner.cs](src/Pipelines/Uwp/UwpMigration.Enforcement/UwpDevelopmentRunner.cs) | Build/run/UI diagnostics and live process ownership |
+| Runtime support | [EnforcementStore.cs](src/WinAppMigration.Enforcement/EnforcementStore.cs), [WindowOwnerResolver.cs](src/WinAppMigration.Enforcement/WindowOwnerResolver.cs) | Contained artifact paths, atomic writes, locks and Windows process/window identity |
+
+The `*.Enforcement` project names are retained to avoid unnecessary project/namespace churn; they now contain only support used by the migration and development commands, not an acceptance engine. Mechanical transforms and report contracts remain separate from this runtime support.
+
+## Build and test
+
+Use Windows, the .NET 10 SDK, PowerShell 7, and released WinApp CLI v0.8.0 or later. Building migrated applications additionally requires their selected Windows SDK and Windows App SDK prerequisites. See [the pipeline reference](docs/uwp-pipeline.md).
+
+```powershell
+dotnet restore WinAppMigration.slnx
+dotnet build WinAppMigration.slnx --configuration Release --no-restore
+dotnet run --project src\WinAppMigration.Cli\WinAppMigration.Cli.csproj --configuration Release --no-build -- uwp --help
+dotnet test --solution WinAppMigration.slnx --configuration Release --no-restore
+```
+
+The repository selects Microsoft.Testing.Platform in `global.json`; use `--solution` or `--project` explicitly. Release builds enforce recommended analyzers and treat warnings as errors.
+
+```powershell
+dotnet test --project tests\Pipelines\Uwp\UwpMigration.Mechanical.Tests\UwpMigration.Mechanical.Tests.csproj --configuration Release --no-restore --filter 'FullyQualifiedName~MigrateProjectItemDecisionTests'
+dotnet test --project tests\Pipelines\Uwp\UwpMigration.Enforcement.Tests\UwpMigration.Enforcement.Tests.csproj --configuration Release --no-restore --filter 'FullyQualifiedName~DevelopmentTests'
+```
+
+Mechanical tests cover transforms, inventory, project-item decisions, path safety and report integrity. Runtime tests cover bookkeeping, development diagnostics, process ownership, hooks and child-process handling. These are tool regressions, not evidence that a migrated application preserves every source behavior.
+
+## Related tools
+
+`microsoft/win-dev-skills` discovers and pins the released Plugin. This repository owns migration implementation. Released `microsoft/winappCli` owns general Windows packaging, launch, diagnostics and UI automation; WinApp Migrate invokes it rather than bundling or forking it. Static WinUI diagnostics come from a separately versioned analyzer package.
