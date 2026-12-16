@@ -8,11 +8,7 @@ using WinAppMigration.Enforcement;
 namespace UwpMigration.Enforcement;
 
 internal sealed record UwpWorkspaceFiles(
-    DirectoryInfo Target, string ReportPath, MigrationReport Report,
-    StatePlanDocument? StatePlan, string? StatePlanError);
-
-internal sealed record UwpRuntimeEvidence(
-    BuildAttestation? Build, string? BuildError, ReplayAttestation? Replay, string? ReplayError);
+    DirectoryInfo Target, string ReportPath, MigrationReport Report);
 
 internal static class UwpWorkspaceStore
 {
@@ -28,15 +24,6 @@ internal static class UwpWorkspaceStore
         return new DirectoryInfo(root);
     }
 
-    internal static async Task<UwpWorkspaceFiles> LoadAsync(
-        DirectoryInfo requestedTarget, CancellationToken cancellationToken)
-    {
-        var files = await LoadReportAsync(requestedTarget, cancellationToken);
-        var (plan, error) = await EnforcementStore.TryLoadAsync<StatePlanDocument>(
-            files.Target, files.Report.Validation.StatePlan, cancellationToken);
-        return files with { StatePlan = plan, StatePlanError = error };
-    }
-
     internal static async Task<UwpWorkspaceFiles> LoadReportAsync(
         DirectoryInfo requestedTarget, CancellationToken cancellationToken)
     {
@@ -46,17 +33,7 @@ internal static class UwpWorkspaceStore
         if (report.SchemaVersion != MigrationReport.CurrentSchemaVersion)
             throw new InvalidDataException(
                 $"Unsupported migration-report schema {report.SchemaVersion}; expected {MigrationReport.CurrentSchemaVersion}.");
-        return new(target, reportPath, report, null, null);
-    }
-
-    internal static async Task<UwpRuntimeEvidence> LoadRuntimeEvidenceAsync(
-        DirectoryInfo target, CancellationToken cancellationToken)
-    {
-        var (build, buildError) = await EnforcementStore.TryLoadAsync<BuildAttestation>(
-            target, EnforcementStore.BuildAttestationPath, cancellationToken);
-        var (replay, replayError) = await EnforcementStore.TryLoadAsync<ReplayAttestation>(
-            target, EnforcementStore.ReplayAttestationPath, cancellationToken);
-        return new(build, buildError, replay, replayError);
+        return new(target, reportPath, report);
     }
 
     internal static string ResolveTargetProject(UwpWorkspaceFiles workspace)

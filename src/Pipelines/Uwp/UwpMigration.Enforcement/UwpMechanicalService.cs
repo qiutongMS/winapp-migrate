@@ -109,6 +109,7 @@ public sealed class UwpMechanicalService(IMsBuildProjectItemEvaluator evaluator)
         report.Summary.TodoCategories = report.Todos.Count;
         try
         {
+            MigrationReportPreparation.Prepare(report);
             await MigrationReportStore.WriteAtomicAsync(workspace.ReportPath, report, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException

@@ -38,6 +38,12 @@ internal static class MigrationReportStore
             throw new InvalidDataException(
                 "migration-report.json did not contain a migration report.");
         }
+        Validate(report);
+        return report;
+    }
+
+    private static void Validate(MigrationReport report)
+    {
         if (report.SchemaVersion != MigrationReport.CurrentSchemaVersion)
         {
             throw new InvalidDataException(
@@ -51,7 +57,6 @@ internal static class MigrationReportStore
         }
 
         MigrationTodoValidator.ValidatePersisted(report.Todos);
-        return report;
     }
 
     internal static Task<MigrationReportTransactionLock> AcquireTransactionLockAsync(
@@ -221,7 +226,7 @@ internal static class MigrationReportStore
         MigrationReport report,
         CancellationToken cancellationToken)
     {
-        NormalizeForWrite(report);
+        Validate(report);
         var tempPath = Path.Combine(
             Path.GetDirectoryName(reportPath)!,
             $".{Path.GetFileName(reportPath)}.{Guid.NewGuid():N}.tmp");
@@ -240,71 +245,6 @@ internal static class MigrationReportStore
                 File.Delete(tempPath);
             }
         }
-    }
-
-    internal static void NormalizeForWrite(MigrationReport report)
-    {
-        report.SchemaVersion = MigrationReport.CurrentSchemaVersion;
-        report.Summary ??= new MigrationSummary();
-        report.Transforms ??= [];
-        MigrationTodoValidator.ValidateAndNormalize(report.Todos);
-        report.DependencyAnalysis ??= new MigrationDependencyAnalysis();
-        report.ActivationAnalysis ??= new MigrationActivationAnalysis();
-        report.ProjectItemDecisions ??= [];
-        report.MechanicalVerification ??= new MigrationMechanicalVerification();
-        report.MechanicalVerification.Inventory ??= new MigrationFileInventory();
-        report.MechanicalVerification.ProjectItems ??= new MigrationProjectItemVerification();
-        report.MechanicalVerification.ActivationContracts ??= new MigrationActivationVerification();
-        report.MechanicalVerification.TargetProjectGraph ??= new MigrationTargetProjectGraphVerification();
-        report.MechanicalVerification.ProjectItems.ReviewRequiredItems ??= [];
-        report.MechanicalVerification.ProjectItems.DecisionRequiredItems ??= [];
-        if (report.MechanicalVerification.ProjectItems.DecisionRequiredItems.Count == 0
-            && report.MechanicalVerification.ProjectItems.ReviewRequiredItems.Count > 0)
-        {
-            report.MechanicalVerification.ProjectItems.DecisionRequiredItems =
-                [.. report.MechanicalVerification.ProjectItems.ReviewRequiredItems];
-        }
-        if (report.MechanicalVerification.ProjectItems.ReviewRequiredItems.Count == 0
-            && report.MechanicalVerification.ProjectItems.DecisionRequiredItems.Count > 0)
-        {
-            report.MechanicalVerification.ProjectItems.ReviewRequiredItems =
-                [.. report.MechanicalVerification.ProjectItems.DecisionRequiredItems];
-        }
-        foreach (var item in report.MechanicalVerification.ProjectItems
-            .DecisionRequiredItems
-            .Concat(report.MechanicalVerification.ProjectItems.ReviewRequiredItems)
-            .DistinctBy(item => item.Id, StringComparer.OrdinalIgnoreCase))
-        {
-            item.ItemOperation = string.IsNullOrWhiteSpace(item.ItemOperation)
-                ? "Include"
-                : item.ItemOperation;
-            item.ItemSpec = string.IsNullOrWhiteSpace(item.ItemSpec)
-                ? item.Include
-                : item.ItemSpec;
-        }
-        report.MechanicalVerification.TargetProjectGraph.NestedProjects ??= [];
-        report.MechanicalVerification.TargetProjectGraph.Issues ??= [];
-        foreach (var issue in report.MechanicalVerification.TargetProjectGraph.Issues)
-        {
-            issue.ItemKinds ??= [];
-            issue.SamplePaths ??= [];
-            issue.GeneratedPaths ??= [];
-        }
-        foreach (var decision in report.ProjectItemDecisions)
-        {
-            decision.EvidenceFiles ??= [];
-            decision.Verification ??= new MigrationProjectItemDecisionVerification();
-            decision.Verification.ProjectEvidence ??= [];
-        }
-        report.Validation ??= new MigrationValidation();
-        report.Validation.SourceBaseline ??= new MigrationValidationPhase
-        {
-            EvidenceRoot = ".migration-evidence/source"
-        };
-        report.Validation.TargetReplay ??= new MigrationValidationPhase
-        {
-            EvidenceRoot = ".migration-evidence/target"
-        };
     }
 }
 

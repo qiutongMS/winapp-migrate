@@ -195,37 +195,7 @@ public static partial class MechanicalMigration
             report.Todos.RemoveAll(todo => todo.Id == "UWMIG017");
             if (residuals.Count == 0)
                 return;
-            report.Todos.Add(new MigrationTodo
-            {
-                Id = "UWMIG017",
-                Category = "target-uwp-compatibility",
-                Priority = "required",
-                Summary = "Remove incompatible UWP APIs and project settings from the desktop target.",
-                Reason = "Current target source inspection found incompatible UWP contracts; TODO labels and UI surface proof do not clear them.",
-                Locations = residuals.Select(issue => issue.Location).ToList(),
-                Guidance = new MigrationRepairGuidance
-                {
-                    ReasonCode = "incompatible-target-uwp-residue",
-                    Facts = residuals.Select((issue, index) => new MigrationGuidanceFact
-                    {
-                        Id = $"uwp-residue-{index + 1}",
-                        Summary = $"{issue.RuleId}: {issue.Reason} {issue.RequiredResolution}",
-                        Locations = [issue.Location]
-                    }).ToList(),
-                    CompletionConditions = ["The current target source and project files contain no known incompatible UWP contracts."],
-                    CompletionChecks =
-                    [
-                        new()
-                        {
-                            Id = "current-target-uwp-compatibility",
-                            Summary = "Current target files pass the incompatible UWP residue check.",
-                            VerificationKind = "target-uwp-compatibility",
-                            Target = "target-source",
-                            Expected = "passed"
-                        }
-                    ]
-                }
-            });
+            report.Todos.Add(CreateUwpCompatibilityTodo(residuals));
         }
     }
 }

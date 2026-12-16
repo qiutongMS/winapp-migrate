@@ -10,13 +10,17 @@ namespace UwpMigration.Enforcement;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed class TodoExecutionProgressDocument
 {
-    public const string CurrentSchemaVersion = "3.0";
+    public const string CurrentSchemaVersion = "3.1";
 
     [JsonRequired, JsonPropertyName("schemaVersion")]
     public string SchemaVersion { get; set; } = CurrentSchemaVersion;
 
     [JsonRequired, JsonPropertyName("todos")]
     public List<TodoExecutionProgress> Todos { get; set; } = [];
+
+    [JsonPropertyName("firstDevelopmentStartedAt")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? FirstDevelopmentStartedAt { get; set; }
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -79,10 +83,7 @@ public sealed class TodoExecutionAssessment
     public required string VerificationStatus { get; set; }
 
     [JsonPropertyName("verificationScope")]
-    public string VerificationScope { get; init; } = "declared-project-and-ui-surface-checks";
-
-    [JsonPropertyName("surfaces")]
-    public List<TodoSurfaceAssessment> Surfaces { get; set; } = [];
+    public string VerificationScope { get; init; } = "implementation-bookkeeping";
 
     [JsonPropertyName("attempt")]
     public int Attempt { get; set; }
@@ -100,33 +101,6 @@ public sealed class TodoExecutionAssessment
     public required string NextCommand { get; set; }
 }
 
-public sealed class TodoSurfaceAssessment
-{
-    [JsonPropertyName("surfaceId")]
-    public required string StateId { get; set; }
-
-    [JsonPropertyName("status")]
-    public required string Status { get; set; }
-
-    [JsonPropertyName("checkIds")]
-    public List<string> AssertionIds { get; set; } = [];
-
-    [JsonPropertyName("reason")]
-    public string? Reason { get; set; }
-
-    [JsonPropertyName("targetFingerprint")]
-    public string? TargetFingerprint { get; set; }
-
-    [JsonPropertyName("failureSignature")]
-    public string? FailureSignature { get; set; }
-
-    [JsonPropertyName("evidence")]
-    public List<string> Evidence { get; set; } = [];
-
-    [JsonPropertyName("comparisonDiagnostics")]
-    public List<SurfaceComparisonDiagnostic> ComparisonDiagnostics { get; set; } = [];
-}
-
 public sealed class TodoStatusSummary
 {
     [JsonPropertyName("schemaVersion")]
@@ -141,6 +115,12 @@ public sealed class TodoStatusSummary
     [JsonPropertyName("totalAttempts")]
     public int TotalAttempts { get; set; }
 
+    [JsonPropertyName("pendingFirstPass")]
+    public int PendingFirstPass { get; set; }
+
+    [JsonPropertyName("firstDevelopmentStartedAt")]
+    public DateTimeOffset? FirstDevelopmentStartedAt { get; set; }
+
     [JsonPropertyName("currentAction")]
     public required string CurrentAction { get; set; }
 
@@ -150,8 +130,26 @@ public sealed class TodoStatusSummary
     [JsonPropertyName("latestFailureSignature")]
     public string? LatestFailureSignature { get; set; }
 
-    [JsonPropertyName("humanValidationItems")]
-    public List<HumanValidationItem> HumanValidationItems { get; set; } = [];
+    [JsonPropertyName("items")]
+    public List<TodoIndexItem> Items { get; set; } = [];
+}
+
+public sealed class TodoIndexItem
+{
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    [JsonPropertyName("summary")]
+    public required string Summary { get; init; }
+
+    [JsonPropertyName("priority")]
+    public required string Priority { get; init; }
+
+    [JsonPropertyName("implementationStatus")]
+    public required string ImplementationStatus { get; init; }
+
+    [JsonPropertyName("locationCount")]
+    public int LocationCount { get; init; }
 }
 
 public sealed class MigrationTodoProgressSummary

@@ -68,8 +68,8 @@ public sealed class PluginHookTests
         using var fixture = await HookFixture.CreateAsync();
         var commands = new[]
         {
-            "winapp-migrate uwp source run . --arch x64",
-            "winapp-migrate uwp closure attest .",
+            "winapp-migrate uwp create . --output target",
+            "winapp-migrate uwp verify .",
             "winapp-migrate uwp dev build .",
             "winapp-migrate uwp dev run .",
             "winapp-migrate uwp dev ui . -- inspect -w 42 --json",
@@ -155,7 +155,7 @@ public sealed class PluginHookTests
               "workspace": {
                 "marker": "migration-report.json",
                 "jsonRequirements": [
-                  { "path": "schemaVersion", "equals": "1.7" }
+                  { "path": "schemaVersion", "equals": "2.0" }
                 ]
               },
               "shellRules": [
@@ -234,7 +234,7 @@ public sealed class PluginHookTests
                 Path.Combine(target.FullName, "migration-report.json"),
                 """
                 {
-                  "schemaVersion": "1.7",
+                  "schemaVersion": "2.0",
                   "source": {
                     "root": "C:\\source",
                     "projectFile": "Source.csproj"

@@ -12,22 +12,7 @@ internal static class TodoExecutionProgressStore
         DirectoryInfo target, CancellationToken cancellationToken)
     {
         var files = await UwpWorkspaceStore.LoadReportAsync(target, cancellationToken);
-        return new(files.Report, null, null, null,
-            await LoadProgressAsync(files.Target, cancellationToken));
-    }
-
-    internal static async Task<TodoExecutionContext> LoadAsync(
-        DirectoryInfo target,
-        CancellationToken cancellationToken)
-    {
-        var files = await UwpWorkspaceStore.LoadAsync(target, cancellationToken);
-        if (files.StatePlanError is not null)
-            throw new InvalidDataException(files.StatePlanError);
-        var runtime = await UwpWorkspaceStore.LoadRuntimeEvidenceAsync(files.Target, cancellationToken);
-        if (runtime.BuildError is not null || runtime.ReplayError is not null)
-            throw new InvalidDataException(runtime.BuildError ?? runtime.ReplayError);
-        return new TodoExecutionContext(
-            files.Report, files.StatePlan, runtime.Build, runtime.Replay,
+        return new(files.Report,
             await LoadProgressAsync(files.Target, cancellationToken));
     }
 
@@ -51,22 +36,28 @@ internal static class TodoExecutionProgressStore
     internal static Task SaveAsync(
         DirectoryInfo target,
         TodoExecutionProgressDocument document,
-        CancellationToken cancellationToken) =>
-        EnforcementStore.WriteAtomicAsync(
+        CancellationToken cancellationToken)
+    {
+        document.SchemaVersion = TodoExecutionProgressDocument.CurrentSchemaVersion;
+        return EnforcementStore.WriteAtomicAsync(
             target,
             EnforcementStore.TodoProgressPath,
             document,
             cancellationToken);
+    }
 
     internal static void Validate(
         TodoExecutionProgressDocument document)
     {
-        if (document.SchemaVersion !=
-            TodoExecutionProgressDocument.CurrentSchemaVersion)
+        if (document.SchemaVersion != TodoExecutionProgressDocument.CurrentSchemaVersion &&
+            document.SchemaVersion != "3.0")
         {
             throw new InvalidDataException(
                 $"todo-progress.json schemaVersion '{document.SchemaVersion}' is not supported.");
         }
+        if (document.FirstDevelopmentStartedAt == default(DateTimeOffset) ||
+            document.SchemaVersion == "3.0" && document.FirstDevelopmentStartedAt is not null)
+            throw new InvalidDataException("todo-progress.json contains an invalid first development start.");
         if (document.Todos is null || document.Todos.Any(item => item is null ||
                 item.Events is null || item.Events.Any(entry => entry is null || entry.Evidence is null)))
             throw new InvalidDataException("todo-progress.json requires non-null TODOs, events, and evidence collections.");
@@ -109,7 +100,4 @@ internal static class TodoExecutionProgressStore
 
 internal sealed record TodoExecutionContext(
     MigrationReport Report,
-    StatePlanDocument? Plan,
-    BuildAttestation? Build,
-    ReplayAttestation? Replay,
     TodoExecutionProgressDocument Progress);

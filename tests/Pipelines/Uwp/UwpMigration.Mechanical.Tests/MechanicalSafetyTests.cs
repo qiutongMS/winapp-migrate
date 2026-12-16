@@ -225,7 +225,7 @@ public sealed class MechanicalSafetyTests : MigrateCommandTestBase
     }
 
     [TestMethod]
-    public void PersistedTodoRejectsDuplicateFactsButKeepsLegacyResourceContractsReadable()
+    public void PersistedTodoRejectsDuplicateFactsAndRetiredResourceAcceptance()
     {
         var todo = ValidTodo();
         todo.Guidance!.Facts = [new() { Id = "same", Summary = "A" }, new() { Id = "same", Summary = "B" }];
@@ -233,8 +233,8 @@ public sealed class MechanicalSafetyTests : MigrateCommandTestBase
         todo = ValidTodo();
         todo.Id = "UWMIG001";
         todo.Guidance!.ReasonCode = "preserved-uwp-resource-contract-requires-merge";
-        todo.Guidance.CompletionChecks = [new() { Id = "uia", Summary = "Visual structure", VerificationKind = "surface-binding", Target = todo.Id, Expected = "passed", AssertionIds = ["target-reachable", "uia-structure-match"] }];
-        MigrationTodoValidator.ValidatePersisted([todo]);
+        todo.Guidance.CompletionChecks = [new() { Id = "uia", Summary = "Visual structure", VerificationKind = "surface-binding", Target = todo.Id, Expected = "passed" }];
+        Assert.ThrowsExactly<InvalidDataException>(() => MigrationTodoValidator.ValidatePersisted([todo]));
     }
 
     [TestMethod]
@@ -395,7 +395,7 @@ public sealed class MechanicalSafetyTests : MigrateCommandTestBase
         Guidance = new()
         {
             ReasonCode = "review-required",
-            CompletionChecks = [new() { Id = "review", Summary = "Review evidence", VerificationKind = "todo-resolution-evidence", Target = "T", Expected = "terminal-with-evidence" }]
+            CompletionChecks = [new() { Id = "review", Summary = "Review the implementation", VerificationKind = "implementation-review", Target = "T", Expected = "source-contract-preserved" }]
         }
     };
 }

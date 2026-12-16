@@ -7,11 +7,11 @@ description: "Use immediately when migrating, porting, or converting a C# UWP ap
 
 Preserve the application; do not redesign it. Keep every page, control, resource, helper, and navigation destination unless authoritative platform evidence proves that WinUI 3 has no desktop equivalent. Preserve consumed values, events, bindings, asynchronous completion, errors, and lifetime behavior; empty shims are not replacements.
 
-Use `winapp-migrate uwp` for conversion, TODOs, development, and explicit acceptance. Do not invoke raw `winapp run`, `winapp build`, or `winapp ui`. The tool owns report facts, process identity, evidence validation, and verdicts; the agent owns source understanding, target implementation, and navigation recipes. Keep app-specific adapters in the migrated solution, not in the migration tools.
+Use `winapp-migrate uwp` for conversion, TODO bookkeeping, and development. Machine acceptance, surface binding, and source/UIA comparison are not part of this product. Do not invoke raw `winapp run`, `winapp build`, or `winapp ui`. The tool owns report facts and development process identity; the agent owns source understanding and target implementation. Keep app-specific adapters in the migrated solution, not in the migration tools.
 
-The default order is **mechanical conversion -> TODO repair -> machine acceptance -> concrete feedback and repair**. Ordinary repair/build/run/UI work must not wait for a surface plan, proof binding, source baseline, or acceptance checkpoint. Source/UIA comparison is an optional diagnostic, not another phase before repair.
+The order is **mechanical conversion -> parallel first-pass TODO implementation -> integrated build/run -> implementation review and honest handoff**. Complete the first implementation pass for every current TODO before any target build or launch. This is an implementation-order constraint, not a surface plan, proof binding, source baseline, or acceptance checkpoint.
 
-Machine acceptance is **UI Surface Reachability**: current mechanical/analyzer build and stable canonical launch, complete required/excluded source inventory and mapping, and authenticated target reachability with observed destination identity landmarks for every required surface. UIA tree comparison is optional diagnostic evidence, not a hard gate: semantically equivalent UWP and WinUI interfaces need not expose matching provider trees. Behavioral, pixel, lifecycle, restoration, timing, pointer-input, accessibility-quality, and business-logic equivalence remain separate validation obligations, not permission to omit implementation.
+Normal development observations do not prove app equivalence. Behavioral, pixel, lifecycle, restoration, timing, pointer-input, accessibility-quality, and business-logic equivalence remain separate validation obligations, not permission to omit implementation.
 
 Use `winapp-migrate --version` and the relevant command's `--help` to inspect the installed CLI. Let the tool validate artifact versions and report missing prerequisites; do not hand-edit mechanically owned report fields or derived evidence.
 
@@ -25,7 +25,7 @@ Use `winapp-migrate --version` and the relevant command's `--help` to inspect th
 
 ## 1. Create or refresh the deterministic target
 
-Identify the exact entry UWP `.csproj` and pass its containing project directory to `create`. Do not substitute a solution or unrelated repository root.
+Identify the exact entry UWP `.csproj` and pass its containing project directory to `create`. The directory must contain exactly one top-level C# UWP `.csproj`; manifest-only input is not supported. The source project does not need to build or launch. Do not substitute a solution or unrelated repository root.
 
 For a new target:
 
@@ -41,83 +41,45 @@ winapp-migrate uwp verify "<target>"
 
 Use `decide-project-item` for report-declared project-item decisions.
 
-## 2. Implement migration TODOs
+## 2. Complete the first TODO implementation pass
 
-Start from the report's detection facts, candidate strategies, risks, forbidden shortcuts, and completion checks. Strategies are non-exhaustive; choose a source-preserving implementation rather than forcing a suggested approach.
+Start with the TODO index, then use each relevant item's `showCommand` to read its original detection facts, candidate strategies, risks, forbidden shortcuts, and completion checks before implementing its repair. Strategies are non-exhaustive; choose a source-preserving implementation rather than forcing a suggested approach. Do not build the target or its libraries to discover the initial repair scope.
 
 ```powershell
 winapp-migrate uwp todo status "<target>"
+winapp-migrate uwp todo show "<target>" "<todo-id>"
+```
+
+`status` and `show` return bounded JSON pages. Read one page per tool invocation and follow `nextCommand` while `hasMore` is true; do not loop through or concatenate multiple pages in one shell response, which can exceed the host's output limit again. A preview or the first page is not the complete guidance. Entries identify original JSON paths; oversized strings continue as `text` parts with UTF-16 `textOffset` and `textLength`. If a cursor becomes stale after report/history changes, restart that read without `--cursor`. Do not dump the entire report to retrieve TODO guidance.
+
+Use multiple subagents concurrently for independent first-pass repair groups when the host supports delegation. Partition by disjoint file/touch/conflict sets, not one agent per TODO: overlapping TODOs and shared contracts must have one owner. Give every child its TODO IDs, owned files, shared interface decisions, and `showCommand` entries for all related guidance pages. Explicitly prohibit target/library build, launch, or UI operations during this pass. Keep shared project/resource/startup edits under one owner, and do independent parent-owned work while children run. If the host cannot delegate or no groups can safely run independently, keep the same first-pass-before-build order with one owner.
+
+Children return actual source changes, covered TODO IDs, remaining blockers, and unverified obligations; they must not claim build/runtime success without running it. Wait for all first-pass work, integrate it, review cross-file contracts, and record only the implementations actually completed. Resolve unfinished app-owned work before building; do not mark it implemented just to open the gate.
+
+```powershell
+winapp-migrate uwp todo record "<target>" "<todo-id>" --outcome implemented --summary "<source change; not yet build/runtime verified>" --evidence "<source-path>"
+winapp-migrate uwp todo status "<target>"
+```
+
+The first `dev build` or `dev run`, including `--debug-output`, is blocked until every current TODO is implemented, including recommended/optional items and obligations discovered before that attempt. `pendingFirstPass: 0` means the implementation-order prerequisite is satisfied, not that the app is correct. Parents should own integration and final bookkeeping rather than letting children declare the shared target ready.
+
+`todo status` and `todo record` read implementation bookkeeping only: `verificationStatus: not-assessed` is not a pass or a failed verification. Do not create a surface plan, bind TODO surfaces, or collect canonical receipts.
+
+Report schema `2.0` separates executable mechanical checks from source-contract review. `implementation-review` and its completion conditions are implementation/review guidance, not a requirement to build or produce acceptance evidence before recording the first pass. Preserve the `show` handoff for behavior that remains unexercised after implementation. When discovering an obligation, repeat `--affected-state` for relevant application/business states; these labels are descriptive context, not surface-plan IDs or generated UI assertions.
+
+## 3. Build, debug, review and report implementation
+
+After integrating and recording the entire first pass, run the common build, then launch and inspect the app.
+
+```powershell
 winapp-migrate uwp dev build "<target>"
 winapp-migrate uwp dev run "<target>"
 winapp-migrate uwp dev ui "<target>" -- list-windows --json
 winapp-migrate uwp dev ui "<target>" -- inspect -w <target-hwnd> --json
-winapp-migrate uwp todo record "<target>" "<todo-id>" --outcome implemented --summary "<change>" --evidence "<path>"
 ```
 
-Use `dev run --debug-output` for foreground runtime diagnostics. Development commands use normal builds and live launch/window ownership, not machine acceptance. They save diagnostic logs without canonical proofs, automatic screenshots, comparison reports, or acceptance progress. They remain available even when a prior acceptance run is stopped or complete.
+Once the first allowed build/run attempt begins, normal iterative build/run/UI remains available even if it fails or later work reopens TODOs. Record actual failures against the existing TODO, repair them, and rebuild; `todo discover` is for a genuinely new migration obligation, not each compiler diagnostic. Preserve consumed behavior and finish known implementation work before the final review.
 
-`todo status` and `todo record` read implementation bookkeeping only: `verificationStatus: not-assessed` is not a pass or a failed verification. Preserve consumed behavior and repair all currently known implementation work before preparing acceptance. Record actual failures against the existing TODO; `todo discover` is for a genuinely new migration obligation, not each compiler diagnostic. Missing app-owned implementation is unfinished work, not an external blocker.
+Use `dev run --debug-output` for foreground runtime diagnostics. Development commands save diagnostic logs without canonical proofs, automatic screenshots, comparison reports, or acceptance progress. If useful, request a target screenshot explicitly with `dev ui -- screenshot -w <target-hwnd> --output ".migration-evidence\development\target.png"`. It remains diagnostic evidence, not a canonical acceptance receipt.
 
-Do not run `todo assess`, create a surface plan, bind TODO surfaces, or collect canonical receipts just to start or continue repair. Explicit `todo assess` belongs to current-check review during acceptance; implementation labels do not prove those checks.
-
-If delegating, partition work by disjoint touch/conflict sets, give overlapping work one owner, and integrate changes before the common build and replay.
-
-## 3. Perform explicit machine acceptance
-
-After a repair round, read [the surface plan and capture guide](references/ui-surface-parity.md). Use `source inventory` to obtain original definition keys, including inherited XAML roots and inline/code-created popups. Create `.migration-evidence\state-plan.json` accounting for every app-owned window, page, dialog, flyout, and independently presented user control, including startup/navigation registrations. Declare destination-specific visible `targetIdentity` landmarks and actual routes; do not use a shared window or navigation button as a page identity.
-
-Ensure the target references `Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer` with `PrivateAssets="all"`:
-
-```powershell
-winapp-migrate uwp source inventory "<target>"
-winapp-migrate uwp closure seal-contract "<target>"
-winapp-migrate uwp closure attest "<target>"
-```
-
-Acceptance still requires a valid sealed original-source inventory, current mechanical/analyzer checks, a real canonical build/launch, and authentic target evidence. Development logs and implementation records cannot substitute for any of these.
-
-For a TODO's unresolved `surface-binding` request, bind the smallest existing required surface to the check that actually proves it:
-
-```powershell
-winapp-migrate uwp todo bind-surface "<target>" "<todo-id>" `
-  --surface "<surface-id>" --check "target-reachable" `
-  --check-id "<stable-check-id>" --summary "<why-this-surface-proves-the-TODO>"
-```
-
-Project-only checks need no surface binding. Business/resource/lifecycle obligations and existing `uia-structure-match` requests retain explicit unverified human/diagnostic scope; do not invent a homepage binding or claim full equivalence.
-
-Discover the current canonical replay window and execute each required route:
-
-```powershell
-winapp-migrate uwp closure capture "<target>" -- list-windows --json
-winapp-migrate uwp closure navigate "<target>" --surface "<surface-id>" --window <target-hwnd>
-winapp-migrate uwp todo assess "<target>"
-winapp-migrate uwp closure finalize "<target>" --strict
-```
-
-Navigation authenticates the current start and visible destination landmarks, checks ownership/history per action, and stops at the first failure. A reachable parent needs no source capture or parity success. Manual bound `closure capture` and `record-surface` require the complete ordered trace, including its initial inspect. Current target reachability proofs contain no UIA comparison verdict.
-
-### Return concrete feedback to repair
-
-Repair independently established application failures through existing TODOs, then rerun affected acceptance after a fresh canonical build/replay. Fix missing inputs or capture/ownership/tool failures at that layer, not by changing application behavior. Diagnosis is not a retry prerequisite. `closure diagnose` is a compatibility alias for development debug output, not an acceptance milestone.
-
-For an incomplete handoff, use `closure assess` or non-strict `closure finalize` to preserve honest current results. The product's completion checkpoint, not the model's final response, determines machine completion.
-
-## 4. Use source/UIA diagnostics only when useful
-
-Source diagnostics are available without a target acceptance plan and after acceptance completes:
-
-```powershell
-winapp-migrate uwp source run "<target>"
-winapp-migrate uwp source capture "<target>" -- inspect -w <source-hwnd> --json
-winapp-migrate uwp source compare "<target>" --source-tree "<source-stdout.log>" --target-tree "<target-stdout.log>"
-winapp-migrate uwp dev ui "<target>" -- screenshot -w <target-hwnd> --output ".migration-evidence\development\target.png"
-```
-
-Comparison evaluates caller-selected trees and records hashes, rules, and diagnostics; it does not itself establish capture provenance or alter target acceptance. Source captures retain their own authenticated source/run/window provenance. If an immutable route-bound baseline is needed, use explicit `closure bind-source` with the complete ordered source trace. A zero-action startup uses one inspect receipt; existing bindings remain immutable for source diagnostics, not target prerequisites.
-
-Screenshots are explicit requests only, not automatically attempted on inspect, recording, or finalization. Missing source captures, UIA mismatches, and incomparable trees alone do not call for extra builds, repeated captures, or app repairs. Never infer a UIA tree from source code or substitute a screenshot for a tree.
-
-When the host decides to end iteration, record its budget, no-progress, or external-blocker decision with `closure stop --reason <reason>`. The stopped result remains incomplete, retains outstanding gates, and returns nonzero; the tool does not choose the host's limits or treat stopping as success.
-
-Report the `ui-surface-reachability` scope, any explicitly collected UIA diagnostics, every human-validation item, remaining implementation obligations/findings, and excluded surfaces with reasons. Unperformed comparisons remain not assessed. Out-of-scope obligations do not become verified when machine acceptance passes; do not claim complete app equivalence.
+Report actual build/launch results, preserved source behavior, remaining TODOs, and unverified behavioral obligations. `todo record --outcome implemented` records implementation bookkeeping only. Do not invent a surface plan, rewrite pending verification as verified, or claim machine completion. Budget and no-progress stopping belong to the host.

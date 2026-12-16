@@ -17,6 +17,37 @@ namespace UwpMigration.Mechanical.Tests;
 public sealed class MigrateProjectItemDecisionTests : MigrateCommandTestBase
 {
     [TestMethod]
+    public async Task ProjectItemGuidance_CitesActualDeclarationsAndDecisionConditions()
+    {
+        var (_, target) = await CreateDecisionMigrationAsync(
+            "GuidedItemsApp", includeDispositionItems: true);
+        var items = await ReadDecisionItemsAsync(target);
+        using var report = await ReadReportAsync(target);
+        var guidance = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG012").GetProperty("guidance");
+        var facts = guidance.GetProperty("facts").EnumerateArray().ToList();
+        foreach (var item in items)
+        {
+            var fact = facts.Single(fact => fact.GetProperty("id").GetString() == $"project-item:{item!["id"]!.GetValue<string>()}");
+            var summary = fact.GetProperty("summary").GetString();
+            StringAssert.Contains(summary, item!["reviewReason"]!.GetValue<string>());
+            StringAssert.Contains(summary, item["include"]!.GetValue<string>());
+            var location = fact.GetProperty("locations")[0];
+            Assert.AreEqual(item["sourceLocation"]!["path"]!.GetValue<string>(), location.GetProperty("path").GetString());
+            var lines = await File.ReadAllLinesAsync(
+                Path.Combine(target.FullName, location.GetProperty("path").GetString()!),
+                TestContext.CancellationToken);
+            StringAssert.Contains(lines[location.GetProperty("line").GetInt32() - 1], item["include"]!.GetValue<string>());
+        }
+        StringAssert.Contains(string.Join("\n", facts.Select(fact => fact.GetProperty("summary").GetString())),
+            "CopyToOutputDirectory=PreserveNewest");
+        var sdkStrategy = guidance.GetProperty("candidateStrategies").EnumerateArray()
+            .Single(strategy => strategy.GetProperty("id").GetString() == "sdk-default-item");
+        StringAssert.Contains(sdkStrategy.GetProperty("actions").ToString(), "DefiningProject");
+        StringAssert.Contains(sdkStrategy.GetProperty("preconditions").ToString(), "Microsoft.NET.Sdk");
+    }
+
+    [TestMethod]
     [TestCategory("MigrationAcceptance")]
     public async Task DecideProjectItem_AuthoritativeFactsCoverAllStrategies()
     {
@@ -131,6 +162,11 @@ public sealed class MigrateProjectItemDecisionTests : MigrateCommandTestBase
             .GetProperty("requiresProjectEntry").GetBoolean());
         Assert.IsTrue(report.RootElement.GetProperty("todos").EnumerateArray().Any(todo =>
             todo.GetProperty("id").GetString() == "UWMIG012"));
+        var remainingFacts = report.RootElement.GetProperty("todos").EnumerateArray()
+            .Single(todo => todo.GetProperty("id").GetString() == "UWMIG012")
+            .GetProperty("guidance").GetProperty("facts").EnumerateArray().ToList();
+        Assert.HasCount(1, remainingFacts);
+        StringAssert.Contains(remainingFacts[0].GetProperty("summary").GetString(), @"Discarded\**\*.json");
         Assert.AreEqual(
             6,
             facts.EvaluationCount,

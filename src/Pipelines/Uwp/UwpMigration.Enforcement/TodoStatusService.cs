@@ -11,29 +11,39 @@ internal static class TodoStatusService
     {
         var required = assessments.Where(assessment =>
             assessment.Todo.Priority.Equals("required", StringComparison.OrdinalIgnoreCase)).ToArray();
-        var pendingImplementation = required.Where(assessment =>
+        var pendingImplementation = assessments.Where(assessment =>
             assessment.ImplementationStatus == "pending").ToArray();
-        var handoffs = required.SelectMany(assessment => assessment.HumanValidationItems).ToList();
-        var current = pendingImplementation.FirstOrDefault() ??
+        var current = pendingImplementation.FirstOrDefault(assessment =>
+                assessment.Todo.Priority.Equals("required", StringComparison.OrdinalIgnoreCase)) ??
+            pendingImplementation.FirstOrDefault() ??
             required.FirstOrDefault();
         return new TodoStatusSummary
         {
-            Phase = pendingImplementation.Length > 0 ? "implementation" : "acceptance",
+            Phase = pendingImplementation.Length > 0 ? "implementation" : "implementation-review",
             Todos = new MigrationTodoProgressSummary
             {
                 Required = required.Length,
-                PendingImplementation = pendingImplementation.Length,
+                PendingImplementation = required.Count(assessment => assessment.ImplementationStatus == "pending"),
                 Implemented = required.Count(assessment => assessment.ImplementationStatus == "implemented")
             },
             TotalAttempts = progress.Todos.Sum(todo => todo.Attempt),
-            CurrentAction = current?.NextCommand ??
-                "Prepare the surface inventory and start explicit machine acceptance.",
-            NextCheckpoint = pendingImplementation.Length > 0 ? "Complete a round of TODO implementation using normal development tools." :
-                "Prepare the source surface inventory and start explicit machine acceptance.",
+            PendingFirstPass = progress.FirstDevelopmentStartedAt is null ? pendingImplementation.Length : 0,
+            FirstDevelopmentStartedAt = progress.FirstDevelopmentStartedAt,
+            CurrentAction = current?.NextCommand ?? TodoExecutionService.ImplementationReview,
+            NextCheckpoint = pendingImplementation.Length == 0 ? TodoExecutionService.ImplementationReview :
+                progress.FirstDevelopmentStartedAt is null ? TodoExecutionService.FirstPassImplementation :
+                "Complete the remaining TODO implementation using normal development tools.",
             LatestFailureSignature = progress.Todos.SelectMany(todo => todo.Events)
                 .Where(item => !string.IsNullOrWhiteSpace(item.FailureSignature))
                 .MaxBy(item => item.RecordedAt)?.FailureSignature,
-            HumanValidationItems = handoffs
+            Items = assessments.Select(assessment => new TodoIndexItem
+            {
+                Id = assessment.Todo.Id,
+                Summary = assessment.Todo.Summary,
+                Priority = assessment.Todo.Priority,
+                ImplementationStatus = assessment.ImplementationStatus,
+                LocationCount = assessment.Todo.Locations.Count
+            }).ToList()
         };
     }
 }

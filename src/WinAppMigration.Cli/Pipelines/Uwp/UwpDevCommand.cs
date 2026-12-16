@@ -11,7 +11,7 @@ namespace WinAppMigration.Cli.Pipelines.Uwp;
 internal sealed class UwpDevCommand : Command
 {
     internal UwpDevCommand(IEnforcementProcessRunner processRunner) :
-        base("dev", "Build, run and debug the target without acceptance prerequisites or verdicts.")
+        base("dev", "Build, run and debug after the first TODO implementation pass, without acceptance verdicts.")
     {
         foreach (var operation in new[] { "build", "run", "ui" })
             Subcommands.Add(CreateCommand(operation, processRunner));
@@ -61,11 +61,14 @@ internal sealed class UwpDevCommand : Command
                         result.GetValue(arguments) ?? [], token);
                 else
                 {
-                    var options = new UwpEnforcementOptions
+                    var options = new DevelopmentOptions
                     {
-                        WinAppExecutable = winApp, Configuration = result.GetValue(configuration),
-                        Architecture = result.GetValue(architecture), Runtime = result.GetValue(runtime),
-                        Framework = result.GetValue(framework), Properties = result.GetValue(properties) ?? []
+                        WinAppExecutable = winApp,
+                        Configuration = result.GetValue(configuration),
+                        Architecture = result.GetValue(architecture),
+                        Runtime = result.GetValue(runtime),
+                        Framework = result.GetValue(framework),
+                        Properties = result.GetValue(properties) ?? []
                     };
                     receipt = operation == "build"
                         ? await runner.BuildAsync(result.GetValue(target)!, options, token)

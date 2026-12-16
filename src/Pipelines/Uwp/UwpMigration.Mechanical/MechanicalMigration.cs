@@ -318,13 +318,17 @@ public static partial class MechanicalMigration
                 if (preservedStartup.Any(path => path.Equals("App.xaml", StringComparison.OrdinalIgnoreCase)))
                     report.Todos.Add(CreateAppResourcesTodo(preservedStartup, sourceProject is not null));
                 report.Todos.Add(CreateStartupLifecycleTodo(
+                    sourceRoot,
+                    targetRoot,
+                    sourceFiles,
                     preservedStartup,
                     sourceProject is not null));
             }
 
             // ── 2. Preserve UWP .csproj / .appxmanifest under .uwp-source/ ───────
-            PreserveUwpReferences(sourceRoot, targetRoot, preservedStartup, report);
-            AddSourceBuildContractTodo(sourceRoot, sourceProject, preservedBuildFiles, report);
+            PreserveUwpReferences(sourceRoot, targetRoot, sourceFiles, preservedStartup, report);
+            AddSourceBuildContractTodo(
+                sourceRoot, sourceProject, preservedBuildFiles, copied.Concat(preservedStartup), report);
             var rootedStartupFiles = 0;
             foreach (var startup in new[] { "App.xaml.cs", "MainWindow.xaml.cs" })
             {
@@ -372,7 +376,7 @@ public static partial class MechanicalMigration
 
             // ── 2b. Patch deterministic WinUI 3 project settings ────────────────
             var projectFiles = PatchProjectSettings(targetRoot);
-            AddTargetProfileEvidence(targetRoot, targetProject, report);
+            AddTargetProfileEvidence(sourceRoot, targetRoot, targetProject, report);
             report.Transforms.Add(new MigrationTransform
             {
                 Id = "UWMIG-PROJECT",
@@ -452,20 +456,7 @@ public static partial class MechanicalMigration
             report.MechanicalVerification.Inventory.UninspectedSourcePaths = uninspectedSourcePaths;
             report.MechanicalVerification.Inventory.CoverageStatus = uninspectedSourcePaths.Count == 0 ? "complete" : "partial";
             if (uninspectedSourcePaths.Count > 0)
-                report.Todos.Add(new()
-                {
-                    Id = "UWMIG022", Category = "source-inspection-coverage", Priority = "required",
-                    Summary = "Resolve source paths not safely inspected by the mechanical inventory",
-                    Reason = "Reparse-point children are not traversed. File accounting covers inventoried eligible paths, not opaque descendants or byte/runtime equivalence; full source coverage cannot be claimed.",
-                    Locations = [new() { Path = ".uwp-source" }],
-                    Guidance = new()
-                    {
-                        ReasonCode = "source-reparse-path-not-inspected",
-                        Facts = [new() { Id = "opaque-original-source-paths", Summary = $"Original source-root paths not inspected: {string.Join(", ", uninspectedSourcePaths)}. No target file or preserved byte snapshot exists for these paths.", Authority = "provisional-detection" }],
-                        CompletionConditions = ["Review the original-source-root paths and provide ordinary contained source files for any required behavior, or an evidence-backed explicit exclusion; do not follow links implicitly."],
-                        CompletionChecks = [new() { Id = "source-inspection-scope-review", Summary = "Opaque source paths have evidence-backed coverage decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG022", Expected = "terminal-with-evidence" }]
-                    }
-                });
+                report.Todos.Add(CreateSourceInspectionCoverageTodo(uninspectedSourcePaths));
             report.Status = report.MechanicalVerification.Status == "passed"
                 ? "mechanical-migration-complete"
                 : "mechanical-verification-failed";
@@ -474,6 +465,7 @@ public static partial class MechanicalMigration
             report.Summary.TransformOperations = report.Transforms.Sum(transform => transform.ChangedFiles);
             report.Summary.TodoCategories = report.Todos.Count;
             var reportPath = Path.Combine(targetRoot, "migration-report.json");
+            MigrationReportPreparation.Prepare(report);
             await MigrationReportStore.WriteAtomicAsync(
                 reportPath,
                 report,
@@ -558,6 +550,7 @@ public static partial class MechanicalMigration
         private static void PreserveUwpReferences(
             string sourceRoot,
             string targetRoot,
+            IReadOnlyList<string> sourceFiles,
             IReadOnlyList<string> preservedStartup,
             MigrationReport report)
         {
@@ -578,6 +571,9 @@ public static partial class MechanicalMigration
             else
             {
                 report.Todos.Add(CreateProjectDependenciesTodo(
+                    sourceRoot,
+                    targetRoot,
+                    sourceFiles,
                     csprojs,
                     report.DependencyAnalysis));
             }

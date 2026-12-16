@@ -1,8 +1,6 @@
 // Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
 // Licensed under the MIT License.
 
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace WinAppMigration.Enforcement;
@@ -61,39 +59,4 @@ public static partial class DiagnosticGrouper
             .ToList();
     }
 
-    public static string CreateSignature(
-        string kind,
-        IEnumerable<DiagnosticGroup> diagnostics,
-        string? fallback)
-    {
-        var canonical = new StringBuilder(kind.Trim().ToLowerInvariant());
-        foreach (var diagnostic in diagnostics
-                     .OrderBy(item => item.Severity, StringComparer.Ordinal)
-                     .ThenBy(item => item.Code, StringComparer.Ordinal)
-                     .ThenBy(item => item.Message, StringComparer.Ordinal))
-        {
-            canonical.Append('\n')
-                .Append(diagnostic.Severity).Append('|')
-                .Append(diagnostic.Code).Append('|')
-                .Append(diagnostic.Message);
-        }
-
-        if (canonical.Length == kind.Trim().Length &&
-            !string.IsNullOrWhiteSpace(fallback))
-        {
-            canonical.Append('\n').Append(NormalizeFallback(fallback));
-        }
-
-        return Convert.ToHexString(
-                SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString())))
-            .ToLowerInvariant();
-    }
-
-    private static string NormalizeFallback(string value) =>
-        Regex.Replace(
-                value,
-                @"\s+",
-                " ",
-                RegexOptions.CultureInvariant)
-            .Trim();
 }

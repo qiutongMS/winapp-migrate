@@ -1,7 +1,10 @@
 // Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
 // Licensed under the MIT License.
 
+using System.Xml;
 using System.Xml.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using UwpMigration.Contracts;
 
 namespace UwpMigration.Mechanical;
@@ -28,7 +31,7 @@ public static partial class MechanicalMigration
                 report.DependencyAnalysis.Status = "incomplete";
         }
 
-        private static void AddTargetProfileEvidence(string targetRoot, string project, MigrationReport report)
+        private static void AddTargetProfileEvidence(string sourceRoot, string targetRoot, string project, MigrationReport report)
         {
             var document = XDocument.Load(project);
             string Property(string name) => document.Descendants().FirstOrDefault(element => element.Name.LocalName == name)?.Value
@@ -39,26 +42,53 @@ public static partial class MechanicalMigration
                 ?? package?.Elements().FirstOrDefault(element => element.Name.LocalName == "Version")?.Value
                 ?? Property("WindowsAppSDKVersion");
             var location = new MigrationLocation { Path = NormalizePath(Path.GetRelativePath(targetRoot, project)) };
-            report.Todos.Add(new()
+            var todo = CreateTargetSupportProfileTodo(
+                location,
+                Property("TargetFramework"),
+                Property("TargetPlatformMinVersion"),
+                sdkVersion,
+                Property("WindowsPackageType"),
+                File.Exists(Path.Combine(targetRoot, "Package.appxmanifest")));
+            foreach (var relative in new[] { report.Source.ProjectFile, report.ActivationAnalysis.SourceManifest }
+                .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                Id = "UWMIG020", Category = "target-support-profile", Priority = "required",
-                Summary = "Confirm the scaffold's versioned SDK, minimum OS and deployment contract",
-                Reason = "The official winui template owns target infrastructure; source UWP SDK/deployment assumptions are not copied. Resolve version-dependent feature support and packaged/unpackaged behavior against this actual target before choosing platform strategies.",
-                Locations = [location],
-                Guidance = new()
+                var sourceFile = Path.Combine(sourceRoot, relative);
+                var fact = new MigrationGuidanceFact
                 {
-                    ReasonCode = "target-sdk-and-deployment-profile-review",
-                    Facts = [new()
-                    {
-                        Id = "selected-target-profile",
-                        Summary = $"TargetFramework={Property("TargetFramework")}; TargetPlatformMinVersion={Property("TargetPlatformMinVersion")}; WindowsAppSDK={sdkVersion}; WindowsPackageType={Property("WindowsPackageType")}; scaffoldManifestPresent={File.Exists(Path.Combine(targetRoot, "Package.appxmanifest"))}. These are declared template facts, not evaluated feature-support claims.",
-                        Locations = [location]
-                    }],
-                    ForbiddenShortcuts = ["Do not infer universal unsupported APIs from historical documentation.", "Do not make optional MVVM, HTTP, navigation, binding or MessageDialog-to-ContentDialog modernization mandatory.", "Do not change deployment merely to bypass a build or verification failure."],
-                    CompletionConditions = ["Record evaluated SDK/minimum OS/deployment values and check source constraints.", "Verify each feature against that version/profile; packaged/unpackaged activation and versioned background/OAuth/capture or experimental support require their own supported contracts."],
-                    CompletionChecks = [new() { Id = "target-profile-review", Summary = "The actual target profile and source constraints have evidence-backed decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG020", Expected = "terminal-with-evidence" }]
+                    Id = $"source-support-constraints:{todo.Guidance!.Facts.Count}",
+                    Authority = "provisional-detection",
+                    Summary = $"Original source '{relative}' could not be inspected; its support constraints remain unresolved."
+                };
+                todo.Guidance.Facts.Add(fact);
+                if (IsOutsideRoot(relative) || TryFindReparsePointAncestor(sourceFile, out _))
+                    continue;
+                try
+                {
+                    var original = XDocument.Load(sourceFile, LoadOptions.SetLineInfo);
+                    var sourceProject = relative.Equals(report.Source.ProjectFile, StringComparison.OrdinalIgnoreCase);
+                    XNamespace foundation = "http://schemas.microsoft.com/appx/manifest/foundation/windows10";
+                    var declarations = original.Descendants().Where(element => sourceProject
+                        ? element.Parent?.Name.LocalName == "PropertyGroup"
+                            && element.Name.LocalName is "TargetFramework" or "TargetFrameworks" or "TargetPlatformIdentifier"
+                                or "TargetPlatformVersion" or "TargetPlatformMinVersion"
+                        : element.Name == foundation + "TargetDeviceFamily").ToList();
+                    var samples = declarations.Take(8).ToList();
+                    fact.Summary = $"Original source '{relative}': showing {samples.Count} of {declarations.Count} direct support-profile declaration(s). "
+                        + string.Join("; ", samples.Select(element => sourceProject
+                            ? $"{element.Name.LocalName}='{DependencyExcerpt(element.Value, 240)}' (conditional/Choose={HasConditionalOrChooseContext(element)})"
+                            : $"TargetDeviceFamily Name='{DependencyExcerpt((string?)element.Attribute("Name") ?? "<absent>", 120)}', MinVersion='{DependencyExcerpt((string?)element.Attribute("MinVersion") ?? "<absent>", 240)}', MaxVersionTested='{DependencyExcerpt((string?)element.Attribute("MaxVersionTested") ?? "<absent>", 240)}'"))
+                        + ". Declarations are unevaluated; conditions, expressions, imports, referenced projects and missing/omitted declarations require inspection of the full source evidence. Excerpts may be truncated where marked."
+                        + " Project SDK/target versions and manifest MaxVersionTested are not interchangeable with minimum-OS requirements; reconcile conflicts explicitly rather than automatically taking a maximum or retaining the scaffold minimum.";
+                    var evidence = PreserveDependencyContext(sourceRoot, targetRoot, sourceFile, null);
+                    fact.Locations = samples.Count == 0 ? [evidence] : samples
+                        .Select(element => new MigrationLocation { Path = evidence.Path, Line = LineNumber(element) }).ToList();
                 }
-            });
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or XmlException)
+                {
+                    fact.Summary = $"Original source '{relative}' support-profile inspection was incomplete ({exception.GetType().Name}); its constraints remain unresolved.";
+                }
+            }
+            report.Todos.Add(todo);
         }
 
         private static void RefreshUncertainNamespaceTextTodo(string root, MigrationReport report)
@@ -90,39 +120,18 @@ public static partial class MechanicalMigration
                 return;
             var fingerprint = string.Join("; ", locations.Select(location => location.Path).Distinct(StringComparer.OrdinalIgnoreCase)
                 .Order(StringComparer.Ordinal).Select(path => $"{path}:{hashes[path]}"));
-            var factSummary = $"Namespace-like strings/data remain unchanged; no semantic type binding was inferred. Current text fingerprint: {fingerprint}";
-            report.Todos.Add(new()
-            {
-                Id = "UWMIG019", Category = "uncertain-type-text", Priority = "recommended",
-                Status = previous?.Guidance?.Facts.FirstOrDefault(fact => fact.Id == "unchanged-namespace-like-text")?.Summary == factSummary ? previous.Status : "pending",
-                Summary = "Distinguish unchanged business text from reflection/serialized type contracts",
-                Reason = "Namespace-like data and C# literal values were preserved unchanged. Spelling alone proves neither a type reference nor a migration failure; inspect actual consumers before changing any value.",
-                Locations = locations,
-                Guidance = new()
-                {
-                    ReasonCode = "namespace-text-is-not-type-identity",
-                    Classification = ProvisionalClassification("Trace actual consumers before interpreting preserved data as runtime type names.", "runtime-type-contract", "ordinary-business-data"),
-                    Facts = [new() { Id = "unchanged-namespace-like-text", Summary = factSummary, Authority = "provisional-detection", Locations = locations }],
-                    ForbiddenShortcuts = ["Do not rename business keys, messages, documentation or serialized identities just to clear a namespace substring.", "Do not assume JSON fields named type are reflection contracts."],
-                    CompletionConditions = ["Identify actual reflection/type-lookup consumers if any; change only proven platform contracts and preserve serialized compatibility.", "For ordinary business data, resolve with no-change rationale and evidence."],
-                    CompletionChecks = [new() { Id = "type-text-consumer-review", Summary = "Evidence distinguishes business text from runtime type contracts.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG019", Expected = "terminal-with-evidence" }]
-                }
-            });
+            report.Todos.Add(CreateUncertainNamespaceTextTodo(locations, fingerprint, previous));
         }
-
-        private static MigrationGuidanceClassification ProvisionalClassification(string summary, string platform, string other) => new()
-        {
-            Status = "provisional", Summary = summary,
-            Candidates = [new() { Type = platform, Confidence = "low", Reason = "Syntactic detection is not runtime/type/context proof." }, new() { Type = other, Confidence = "low", Reason = "Application-owned or unreachable behavior may require no change." }],
-            DiscriminatingTests = ["Resolve original and current bindings and the actual SDK/deployment profile, then inspect reachable callers and validate the intended behavior."]
-        };
 
         private static void RefreshUnresolvedApiIdentityTodo(string root, MigrationReport report)
         {
+            const int maxUseHints = 32;
             var previous = report.Todos.FirstOrDefault(todo => todo.Id == "UWMIG023");
             report.Todos.RemoveAll(todo => todo.Id == "UWMIG023");
             var roots = ReadCSharpRoots(root);
             var locations = new List<MigrationLocation>();
+            var facts = new List<MigrationGuidanceFact>();
+            var contexts = new Dictionary<(string File, int TypeStart), string>();
             foreach (var (file, syntax) in roots)
                 foreach (var access in syntax.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax>()
                     .Where(access => access.Name.Identifier.ValueText is "Current" or "GetForCurrentView"
@@ -134,25 +143,151 @@ public static partial class MechanicalMigration
                         || roots.Values.Any(candidate => candidate.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax>()
                             .Any(type => type.Identifier.ValueText == name)))
                         continue;
-                    locations.Add(new() { Path = NormalizePath(Path.GetRelativePath(root, file)), Line = 1 + syntax.ToFullString().AsSpan(0, access.SpanStart).Count('\n') });
+                    var location = new MigrationLocation { Path = NormalizePath(Path.GetRelativePath(root, file)), Line = 1 + syntax.ToFullString().AsSpan(0, access.SpanStart).Count('\n') };
+                    locations.Add(location);
+                    if (locations.Count > maxUseHints)
+                        continue;
+                    var owner = access.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
+                    var key = (file, owner?.SpanStart ?? -1);
+                    if (!contexts.TryGetValue(key, out var contextId))
+                    {
+                        contextId = $"api-identity-context:{contexts.Count}";
+                        contexts.Add(key, contextId);
+                        facts.Add(CreateApiIdentityContextFact(access, owner, roots.Values.ToArray(), location.Path, contextId));
+                    }
+                    facts.Add(CreateApiIdentityUseFact(access, owner, location, contextId, locations.Count - 1));
                 }
             if (locations.Count == 0)
                 return;
-            report.Todos.Add(new()
+            facts.Add(new()
             {
-                Id = "UWMIG023", Category = "unresolved-api-identity", Priority = "required",
-                Status = previous?.Status ?? "pending",
-                Summary = "Resolve ambiguous current-window/view receiver identities",
-                Reason = "Unqualified current-window/view-like syntax has no confirmed platform binding. Resolve the original and target types, dependency/alias/inheritance context and SDK profile before choosing a port; an application-owned API may require no change.",
-                Locations = locations,
-                Guidance = new()
-                {
-                    ReasonCode = "api-spelling-does-not-prove-platform-identity",
-                    Classification = ProvisionalClassification("The API spelling is unresolved, not a confirmed incompatible-platform finding.", "platform-current-view-contract", "application-owned-api"),
-                    ForbiddenShortcuts = ["Do not rewrite a business API or suppress a qualified platform finding solely because another class has the same short name."],
-                    CompletionChecks = [new() { Id = "api-binding-review", Summary = "Actual original/target receiver bindings and required behavior have evidence-backed decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG023", Expected = "terminal-with-evidence" }]
-                }
+                Id = "api-identity-scope",
+                Authority = "provisional-detection",
+                Summary = $"Current target syntax hints cover {Math.Min(locations.Count, maxUseHints)} of {locations.Count} unresolved sites."
+                    + " All detected locations remain listed; omitted sites still require inspection."
+                    + " Context samples the enclosing declaration and applicable using directives; local hints show at most six same-block direct-result member uses before a syntactically visible reassignment."
+                    + " Excerpts are truncated where marked. Nested functions, indirect aliases, other partial declarations and interprocedural flows are not followed."
+                    + " Global using directives may be declared in another target file; imports, aliases, hiding/inherited members and referenced dependencies still require resolution."
+                    + " Missing hints do not prove absence of consumers; names and proximity do not select an owning window."
+                    + " This is not a binding proof, original-source identity proof, evaluated project-membership check, owner selection or runtime verification."
             });
+            report.Todos.Add(CreateUnresolvedApiIdentityTodo(locations, facts, previous?.Status));
+        }
+
+        private static MigrationGuidanceFact CreateApiIdentityContextFact(
+            MemberAccessExpressionSyntax access, TypeDeclarationSyntax? owner,
+            IReadOnlyList<CompilationUnitSyntax> roots, string path, string id)
+        {
+            var imports = CSharpPlatformIdentity.ApplicableUsings(access, roots)
+                .OrderByDescending(item => item.Alias is not null)
+                .ThenByDescending(item => item.GlobalKeyword.RawKind != 0)
+                .ThenByDescending(item => item.Name is { } name && KnownCurrentViewTypes.Any(type =>
+                    type[..type.LastIndexOf('.')] == name.ToString().Replace("global::", "", StringComparison.Ordinal)))
+                .ThenBy(item => item.Name?.ToString().StartsWith("System", StringComparison.Ordinal) == true)
+                .Select(item => item.ToString()).Distinct(StringComparer.Ordinal);
+            var declarations = owner?.Members.SelectMany(member => member switch
+            {
+                FieldDeclarationSyntax field => field.Declaration.Variables
+                    .Where(variable => WindowSpelledType(field.Declaration.Type) || variable.Identifier.ValueText == "Window")
+                    .Select(variable => $"{field.Declaration.Type} {variable.Identifier.ValueText}"),
+                PropertyDeclarationSyntax property when WindowSpelledType(property.Type) || property.Identifier.ValueText == "Window"
+                    => [$"{property.Type} {property.Identifier.ValueText}"],
+                _ => Enumerable.Empty<string>()
+            }) ?? [];
+            return new()
+            {
+                Id = id,
+                Authority = "provisional-detection",
+                Summary = $"Current target enclosing type '{DependencyExcerpt(owner is null ? "<top-level>" : CSharpPlatformIdentity.QualifiedTypeName(owner), 160)}':"
+                    + $" applicable using directives [{DependencyExcerpt(string.Join(" ", imports), 600)}];"
+                    + $" declared bases [{DependencyExcerpt(owner?.BaseList?.ToString() ?? "<none>", 160)}];"
+                    + $" Window-spelled declarations [{DependencyExcerpt(string.Join("; ", declarations), 240)}] are not owner proof.",
+                Locations = [new() { Path = path, Line = (owner?.GetLocation() ?? access.GetLocation()).GetLineSpan().StartLinePosition.Line + 1 }]
+            };
+
+            static bool WindowSpelledType(TypeSyntax type) =>
+                type.ToString().TrimEnd('?').Split('.')[^1] is "Window" or "AppWindow" or "XamlRoot";
+        }
+
+        private static MigrationGuidanceFact CreateApiIdentityUseFact(
+            MemberAccessExpressionSyntax access, TypeDeclarationSyntax? owner,
+            MigrationLocation location, string contextId, int index)
+        {
+            var member = access.Ancestors().FirstOrDefault(node =>
+                node is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax or BasePropertyDeclarationSyntax);
+            var memberName = member switch
+            {
+                MethodDeclarationSyntax method => method.Identifier.ValueText,
+                ConstructorDeclarationSyntax constructor => constructor.Identifier.ValueText,
+                LocalFunctionStatementSyntax function => function.Identifier.ValueText,
+                PropertyDeclarationSyntax property => property.Identifier.ValueText,
+                IndexerDeclarationSyntax => "this[]",
+                _ => "<initializer or top-level>"
+            };
+            var parameters = member switch
+            {
+                BaseMethodDeclarationSyntax method => method.ParameterList.ToString(),
+                LocalFunctionStatementSyntax function => function.ParameterList.ToString(),
+                IndexerDeclarationSyntax indexer => indexer.ParameterList.ToString(),
+                _ => "<none>"
+            };
+            var operation = ApiIdentityOperation(access);
+            var uses = ApiIdentityLocalUses(operation);
+            var useText = string.Join("; ", uses.Take(6).Select(use => ApiIdentityOperationText(ApiIdentityOperation(use))));
+            if (uses.Count > 6)
+                useText += "; ... [truncated]";
+            return new()
+            {
+                Id = $"api-identity-use:{index}",
+                Authority = "provisional-detection",
+                Summary = $"Current target '{DependencyExcerpt(access.ToString(), 100)}' in"
+                    + $" '{DependencyExcerpt(owner is null ? "<top-level>" : CSharpPlatformIdentity.QualifiedTypeName(owner), 160)}.{DependencyExcerpt(memberName, 100)}'"
+                    + (parameters is "()" or "<none>" ? "" : $" parameters {DependencyExcerpt(parameters, 180)}")
+                    + $"; operation [{DependencyExcerpt(ApiIdentityOperationText(operation), 240)}]"
+                    + (uses.Count == 0 ? "" : $"; direct-result local member uses [{DependencyExcerpt(useText, 320)}]")
+                    + $"; context={contextId}.",
+                Locations = new[] { location }.Concat(uses.Take(6).Select(use => new MigrationLocation
+                {
+                    Path = location.Path,
+                    Line = use.GetLocation().GetLineSpan().StartLinePosition.Line + 1
+                })).DistinctBy(item => item.Line).ToList()
+            };
+        }
+
+        private static SyntaxNode ApiIdentityOperation(SyntaxNode node)
+        {
+            while (node.Parent is MemberAccessExpressionSyntax member && member.Expression == node
+                || node.Parent is InvocationExpressionSyntax invocation && invocation.Expression == node
+                || node.Parent is ElementAccessExpressionSyntax element && element.Expression == node
+                || node.Parent is ConditionalAccessExpressionSyntax conditional && conditional.Expression == node
+                || node.Parent is ParenthesizedExpressionSyntax parentheses && parentheses.Expression == node)
+                node = node.Parent;
+            return node;
+        }
+
+        private static string ApiIdentityOperationText(SyntaxNode operation) =>
+            operation.Parent switch
+            {
+                AssignmentExpressionSyntax assignment when assignment.Left == operation => assignment.ToString(),
+                ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax invocation } => invocation.ToString(),
+                _ => operation.ToString()
+            };
+
+        private static List<MemberAccessExpressionSyntax> ApiIdentityLocalUses(SyntaxNode operation)
+        {
+            if (operation.Parent is not EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax variable }
+                || variable.Parent?.Parent is not LocalDeclarationStatementSyntax { Parent: BlockSyntax block })
+                return [];
+            var nodes = block.DescendantNodes(node => node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))
+                .Where(node => node.SpanStart > variable.Span.End).ToList();
+            var nextAssignment = nodes.OfType<AssignmentExpressionSyntax>()
+                .Where(assignment => assignment.Left is IdentifierNameSyntax name && name.Identifier.ValueText == variable.Identifier.ValueText)
+                .Select(assignment => assignment.SpanStart).DefaultIfEmpty(int.MaxValue).Min();
+            return nodes.OfType<MemberAccessExpressionSyntax>()
+                .Where(use => use.SpanStart < nextAssignment
+                    && use.Expression is IdentifierNameSyntax name && name.Identifier.ValueText == variable.Identifier.ValueText
+                    && use.Ancestors().OfType<BlockSyntax>().FirstOrDefault() == block)
+                .Take(7).ToList();
         }
     }
 }

@@ -22,24 +22,8 @@ public sealed class EnforcementLockTimeoutException : TimeoutException
 public static class EnforcementStore
 {
     public const string EvidenceDirectory = ".migration-evidence";
-    public const string EnforcementDirectory = ".migration-evidence/enforcement";
-    public const string StatePath = ".migration-evidence/enforcement/state.json";
-    public const string BuildAttestationPath =
-        ".migration-evidence/enforcement/build-attestation.json";
-    public const string ReplayAttestationPath =
-        ".migration-evidence/enforcement/replay-attestation.json";
-    public const string AttemptLedgerPath =
-        ".migration-evidence/enforcement/attempts.json";
-    public const string DiagnosticAttestationPath =
-        ".migration-evidence/enforcement/diagnostic-attestation.json";
-    public const string UiProbePath =
-        ".migration-evidence/enforcement/ui-probe.json";
-    public const string ProgressPath =
-        ".migration-evidence/enforcement/progress.json";
     public const string TodoProgressPath =
         ".migration-evidence/enforcement/todo-progress.json";
-    public const string FindingLedgerPath =
-        ".migration-evidence/semantic-findings.json";
 
     public static JsonSerializerOptions JsonOptions { get; } = new()
     {
@@ -233,10 +217,22 @@ public static class EnforcementStore
         return (exception.HResult & 0xFFFF) is 5 or 32 or 33;
     }
 
-    public static async Task<FileStream> AcquireLockAsync(
+    public static Task<FileStream> AcquireLockAsync(
         DirectoryInfo targetRoot,
         TimeSpan? timeout,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        AcquireLockAsync(targetRoot, "enforcement.lock", timeout, cancellationToken);
+
+    internal static Task<FileStream> AcquireDevelopmentLockAsync(
+        DirectoryInfo targetRoot,
+        CancellationToken cancellationToken = default) =>
+        AcquireLockAsync(targetRoot, "development.lock", null, cancellationToken);
+
+    private static async Task<FileStream> AcquireLockAsync(
+        DirectoryInfo targetRoot,
+        string lockName,
+        TimeSpan? timeout,
+        CancellationToken cancellationToken)
     {
         if (!targetRoot.Exists)
         {
@@ -258,7 +254,7 @@ public static class EnforcementStore
             ".locks");
         Directory.CreateDirectory(lockDirectory);
         RejectReparsePoints(targetRoot.FullName, lockDirectory);
-        var lockPath = Path.Combine(lockDirectory, "enforcement.lock");
+        var lockPath = Path.Combine(lockDirectory, lockName);
         var started = DateTimeOffset.UtcNow;
         IOException? lastContention = null;
         while (true)

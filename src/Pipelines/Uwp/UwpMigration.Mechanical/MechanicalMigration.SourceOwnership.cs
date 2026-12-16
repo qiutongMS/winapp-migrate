@@ -18,6 +18,11 @@ public static partial class MechanicalMigration
                 && Path.GetExtension(file).Equals(".csproj", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.OrdinalIgnoreCase).ToList();
             project = projects.Count == 1 ? projects[0] : null;
             error = string.Empty;
+            if (projects.Count == 0)
+            {
+                error = "Source must contain one top-level C# UWP .csproj entry project. Manifest-only input is not supported.";
+                return false;
+            }
             if (projects.Count > 1)
             {
                 error = "Source must identify one top-level C# UWP application, not a solution or multiple entry projects.";
@@ -69,7 +74,7 @@ public static partial class MechanicalMigration
             }
             if (declaredUap)
                 return true;
-            error = "Source is not a UWP project — provide a top-level UWP manifest or an identified C# UAP entry project.";
+            error = "Source is not a UWP project — provide a C# entry project with a top-level UWP manifest or an explicit UAP declaration.";
             return false;
         }
 
@@ -175,40 +180,65 @@ public static partial class MechanicalMigration
         private static string SourceProjectEvidencePath(string relative) =>
             IsOutsideRoot(relative) ? ".uwp-source" : NormalizePath(Path.Combine(".uwp-source", relative + ".reference"));
 
+        private static bool HasKnownXamlCompilationOwnership(
+            string sourceRoot, string sourceProject, XElement item, HashSet<string> ownedXamlFiles) =>
+            IsDirectProjectItemDeclaration(item)
+            && !item.DescendantsAndSelf().Any(HasConditionalOrChooseContext)
+            && !HasRawProjectExpression(item)
+            && TryNormalizeSourceItemTargetPath(
+                sourceRoot, sourceProject, (string?)item.Attribute("Include"), out var relative)
+            && ownedXamlFiles.Contains(relative)
+            && (IsProjectElement(item, "Page") && !IsScaffoldStartupFile(relative)
+                || IsProjectElement(item, "ApplicationDefinition")
+                    && relative.Equals("App.xaml", StringComparison.OrdinalIgnoreCase));
+
         private static void AddSourceBuildContractTodo(
-            string sourceRoot, string? sourceProject, IEnumerable<string> preservedFiles, MigrationReport report)
+            string sourceRoot, string? sourceProject, IEnumerable<string> preservedFiles,
+            IEnumerable<string> ownedSourceFiles, MigrationReport report)
         {
+            var ownedXamlFiles = ownedSourceFiles
+                .Where(path => path.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase))
+                .Select(NormalizePath)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var locations = preservedFiles.Select(relative => new MigrationLocation
-                { Path = NormalizePath(Path.Combine(".uwp-source", relative + ".reference")) }).ToList();
+            { Path = NormalizePath(Path.Combine(".uwp-source", relative + ".reference")) }).ToList();
+            List<XElement> languageVersions = [];
             if (sourceProject is not null)
             {
                 var document = XDocument.Load(sourceProject, LoadOptions.SetLineInfo);
+                languageVersions = document.Descendants().Where(element =>
+                    element.Name.LocalName == "LangVersion" && element.Parent?.Name.LocalName == "PropertyGroup").ToList();
                 locations.AddRange(document.Descendants().Where(element =>
                     element.Name.LocalName == "Import" && !IsKnownUwpInfrastructureImport(element)
                     || ClosureRelevantProperties.Contains(element.Name.LocalName)
+                    || languageVersions.Contains(element)
                     || element.Name.LocalName is "Compile" or "Page" or "ApplicationDefinition" or "None"
                         && ReadProjectItemMetadata(element).Any(metadata =>
-                            metadata.Name is not ("DependentUpon" or "DesignTime" or "DesignTimeSharedInput" or "AutoGen" or "SubType" or "Visible")))
+                            metadata.Name is not ("DependentUpon" or "DesignTime" or "DesignTimeSharedInput" or "AutoGen" or "SubType" or "Visible")
+                            && !(metadata.Name == "Generator" && metadata.Value.Trim() == "MSBuild:Compile"
+                                && HasKnownXamlCompilationOwnership(sourceRoot, sourceProject, element, ownedXamlFiles))))
                     .Select(element => ProjectItemLocation(sourceRoot, sourceProject, element)));
             }
             if (locations.Count == 0)
                 return;
-            report.Todos.Add(new MigrationTodo
+            var todo = CreateSourceBuildContractTodo(locations);
+            if (languageVersions.Count > 0)
             {
-                Id = "UWMIG018", Category = "source-build-contract", Priority = "required",
-                Summary = "Resolve preserved source build ownership and custom build controls",
-                Reason = "Files with uncertain source Compile/Page ownership, startup collisions and source build-control files are preserved as references, not activated by target SDK globs. Source exclusion properties, conditional/default-item switches and custom build controls prevent inference of default Compile ownership. Custom imports/properties require a target-owned semantic decision, not decide-project-item.",
-                Locations = locations.DistinctBy(location => (location.Path, location.Line)).ToList(),
-                Guidance = new MigrationRepairGuidance
+                var samples = languageVersions.Take(8).ToList();
+                todo.Guidance!.Facts.Add(new()
                 {
-                    ReasonCode = "source-build-contract-requires-review",
-                    Facts = locations.Select((location, index) => new MigrationGuidanceFact
-                    { Id = $"preserved-source-build:{index}", Summary = $"Target-relative reference '{location.Path}' preserves source build intent; it is not an active target build item. Review the original declaration at the cited line before deciding target ownership.", Locations = [location] }).ToList(),
-                    CompletionConditions = ["Inspect every preserved declaration/file, retain its intended active or inactive ownership, and implement required custom build behavior in the target without changing the source evidence."],
-                    ForbiddenShortcuts = ["Do not compile every preserved file or copy Directory.Build files merely to silence this TODO.", "Do not delete source behavior or change source conditions to manufacture successful accounting."],
-                    CompletionChecks = [new() { Id = "source-build-contract-review", Summary = "The source build declarations have evidence-backed target ownership decisions.", VerificationKind = "todo-resolution-evidence", Target = "UWMIG018", Expected = "terminal-with-evidence" }]
-                }
-            });
+                    Id = "source-language-version",
+                    Authority = "provisional-detection",
+                    Summary = $"Original entry-project language requirements: showing {samples.Count} of {languageVersions.Count} declaration(s). "
+                        + string.Join("; ", samples.Select(element =>
+                            $"LangVersion='{DependencyExcerpt(element.Value, 240)}' (conditional/Choose={HasConditionalOrChooseContext(element)})"))
+                        + ". Declarations, conditions and expressions are unevaluated; inspect the full source for omitted declarations and imports."
+                        + " Resolve actual target compiler/source-generator requirements, including generated partial implementations. A newer SDK's default language version is not proof of equivalence; do not enable preview blindly or remove generated behavior to silence errors.",
+                    Locations = samples.Select(element => ProjectItemLocation(sourceRoot, sourceProject!, element)).ToList()
+                });
+                todo.Guidance.CompletionConditions.Add("Resolve the cited language-version requirements and required source-generator output against the target compiler; record a supported target setting or equivalent implementation without dropping generated members.");
+            }
+            report.Todos.Add(todo);
         }
     }
 }

@@ -1118,53 +1118,18 @@ public static partial class MechanicalMigration
                 todo.Id is "UWMIG011" or "UWMIG012" or "UWMIG013");
             if (residuals.Count > 0)
             {
-                report.Todos.Add(new MigrationTodo
-                {
-                    Id = "UWMIG011",
-                    Category = "legacy-xaml-namespace",
-                    Priority = "required",
-                    Summary = "Resolve Windows.UI.Xaml references left after the mechanical namespace pass",
-                    Reason = "The namespace transform promises that no unexplained Windows.UI.Xaml references remain in inspectable target text.",
-                    Locations = residuals
-                });
+                report.Todos.Add(CreateLegacyNamespaceResidualTodo(residuals));
             }
 
             if (projectItems.UnresolvedItems.Count > 0
                 || projectItems.MissingTargetItems.Count > 0)
             {
-                report.Todos.Add(new MigrationTodo
-                {
-                    Id = "UWMIG012",
-                    Category = "project-items",
-                    Priority = "required",
-                    Summary = "Resolve source Content or PRIResource items that could not be migrated deterministically",
-                    Reason = "Conditional, wildcard, external, metadata-bearing, missing, or non-Include source project items require explicit mechanical accounting. Use 'winapp-migrate uwp decide-project-item' to prove target coverage or record a constrained target-platform exclusion. This resolves deterministic accounting only and does not establish behavioral parity.",
-                    Locations = projectItems.UnresolvedItems
-                        .Concat(projectItems.MissingTargetItems)
-                        .ToList()
-                });
+                report.Todos.Add(CreateProjectItemsTodo(projectItems));
             }
 
             if (targetProjectGraph.Status is "failed" or "incomplete")
             {
-                report.Todos.Add(new MigrationTodo
-                {
-                    Id = "UWMIG013",
-                    Category = "target-project-graph",
-                    Priority = "required",
-                    Summary =
-                        "Resolve target project ownership or portability issues",
-                    Reason =
-                        $"{targetProjectGraph.Issues.Count} target project issue(s) require contained, target-relative file ownership. Move nested projects outside the entry default-item root or add active exclusions/removals where applicable, and copy external file items under the migration target instead of depending on source-checkout or machine-specific paths.",
-                    Locations = targetProjectGraph.Issues
-                        .SelectMany(issue => issue.SamplePaths)
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .Select(path => new MigrationLocation
-                        {
-                            Path = path
-                        })
-                        .ToList()
-                });
+                report.Todos.Add(CreateTargetProjectGraphTodo(targetProjectGraph));
             }
             RefreshNullTemplateSelectorTodo(targetRoot, report);
             RefreshCoreWindowResidualTodo(targetRoot, report);

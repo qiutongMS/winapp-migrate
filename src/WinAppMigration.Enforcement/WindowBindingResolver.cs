@@ -60,50 +60,6 @@ internal static class WindowBindingResolver
             replayOwner);
     }
 
-    internal static WindowBindingEvidence ResolveForAuthorizedWindows(
-        IWindowOwnerResolver resolver,
-        long windowHandle,
-        IReadOnlySet<long> authorizedWindows)
-    {
-        if (resolver is not IWindowRelationshipResolver relationships ||
-            !relationships.TryGetWindowRelationship(
-                windowHandle,
-                out var candidate) ||
-            !IsTrustedPickerHost(candidate))
-        {
-            throw new InvalidDataException(
-                $"Window {windowHandle} was not created or authorized by the current source run and is not a trusted PickerHost window owned by one.");
-        }
-
-        var owner = candidate.OwnerWindowHandle;
-        var visited = new HashSet<long>();
-        for (var depth = 0;
-             owner > 0 && depth < MaximumOwnerDepth && visited.Add(owner);
-             depth++)
-        {
-            if (authorizedWindows.Contains(owner))
-            {
-                return new WindowBindingEvidence(
-                    PickerHostKind,
-                    candidate.Process,
-                    candidate.ProcessName,
-                    candidate.ExecutablePath,
-                    candidate.OwnerWindowHandle,
-                    owner);
-            }
-            if (!relationships.TryGetWindowRelationship(
-                    owner,
-                    out var parent))
-            {
-                break;
-            }
-            owner = parent.OwnerWindowHandle;
-        }
-
-        throw new InvalidDataException(
-            $"Window {windowHandle} is not linked through a live owner chain to an authorized source window.");
-    }
-
     internal static bool MatchesLiveBinding(
         IWindowOwnerResolver resolver,
         long windowHandle,
@@ -153,22 +109,6 @@ internal static class WindowBindingResolver
         }
     }
 
-    internal static bool IsTrustedPickerHost(
-        string? processName,
-        string? executablePath)
-    {
-        if (string.IsNullOrWhiteSpace(processName) ||
-            string.IsNullOrWhiteSpace(executablePath))
-        {
-            return false;
-        }
-        return IsTrustedPickerHost(new WindowRelationship(
-            default,
-            0,
-            processName,
-            executablePath));
-    }
-
     private static long FindOwnerWindow(
         IWindowOwnerResolver resolver,
         IWindowRelationshipResolver relationships,
@@ -196,5 +136,5 @@ internal static class WindowBindingResolver
         long windowHandle,
         ProcessIdentity replay) =>
         new(
-            $"Window {windowHandle} does not belong to canonical replay process {replay.ProcessId} started at {replay.StartedAt:O}; source, other-process, and reused-PID HWNDs are rejected unless the window is a trusted PickerHost owned by that replay.");
+            $"Window {windowHandle} does not belong to development process {replay.ProcessId} started at {replay.StartedAt:O}; other-process and reused-PID HWNDs are rejected unless the window is a trusted PickerHost owned by that process.");
 }

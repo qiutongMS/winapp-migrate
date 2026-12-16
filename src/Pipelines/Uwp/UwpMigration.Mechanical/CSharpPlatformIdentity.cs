@@ -108,7 +108,7 @@ internal static class CSharpPlatformIdentity
             .Select(ns => CanonicalName(ns.Name)).Concat(type.Ancestors().OfType<TypeDeclarationSyntax>().Reverse()
                 .Select(parent => parent.Identifier.ValueText)).Append(type.Identifier.ValueText));
 
-    private static List<UsingDirectiveSyntax> ApplicableUsings(SyntaxNode reference, IReadOnlyList<CompilationUnitSyntax> roots) =>
+    internal static List<UsingDirectiveSyntax> ApplicableUsings(SyntaxNode reference, IReadOnlyList<CompilationUnitSyntax> roots) =>
         ((CompilationUnitSyntax)reference.SyntaxTree.GetRoot()).Usings
             .Concat(reference.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().SelectMany(ns => ns.Usings))
             .Concat(roots.SelectMany(root => root.Usings).Where(item => item.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword))).ToList();
