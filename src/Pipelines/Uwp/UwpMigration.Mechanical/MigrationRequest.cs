@@ -5,4 +5,7 @@ public sealed record MigrationRequest(
     DirectoryInfo Output,
     string? Name = null,
     Guid? PackageIdentity = null,
-    bool PortableReport = false);
+    bool PortableReport = false)
+{
+    public DirectoryInfo? SourceWorkspace { get; init; }
+}

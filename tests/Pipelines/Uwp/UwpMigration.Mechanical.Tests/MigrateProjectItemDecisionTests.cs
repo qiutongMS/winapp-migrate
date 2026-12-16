@@ -921,7 +921,8 @@ public sealed class MigrateProjectItemDecisionTests : MigrateCommandTestBase
             _tempDirectory.FullName,
             $"{name}-output"));
         ArrangeTemplateCreation(target, $"{name}App");
-        var (exit, output) = await InvokeMigrateAsync(source, target);
+        var (exit, output) = await InvokeMigrateAsync(
+            source, target, "--source-workspace", source.FullName);
         Assert.AreEqual(0, exit, output);
 
         var targetNotice = Path.Combine(

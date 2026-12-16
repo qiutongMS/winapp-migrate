@@ -21,12 +21,27 @@ internal sealed class MigrateVerifyCommand : Command
         Description = "Target-relative path to the contained existing supported target project. Use this after renaming the migrated project."
     };
 
+    private static readonly Option<string[]> PropertiesOption = new("--property")
+    {
+        AllowMultipleArgumentsPerToken = false,
+        Description = "Repeatable literal MSBuild Name=Value evaluation override; overrides the named selection options."
+    };
+    private static readonly Option<string?> ConfigurationOption = new("--configuration") { Description = "MSBuild Configuration to evaluate." };
+    private static readonly Option<string?> PlatformOption = new("--architecture") { Description = "MSBuild Platform to evaluate, such as x64." };
+    private static readonly Option<string?> RuntimeOption = new("--runtime") { Description = "RuntimeIdentifier evaluation override." };
+    private static readonly Option<string?> FrameworkOption = new("--framework") { Description = "Entry TargetFramework to evaluate; reference-specific framework selection is separate." };
+
     public MigrateVerifyCommand(IMsBuildProjectItemEvaluator msBuildProjectItemEvaluator)
         : base("verify", $"Validate migration-report schema {MigrationReport.CurrentSchemaVersion}, then re-run namespace residual, activation declaration, project-item decision, and target-project ownership checks against the recorded migration inventory without modifying application source or behavioral validation.")
     {
         TargetArgument.AcceptExistingOnly();
         Arguments.Add(TargetArgument);
         Options.Add(TargetProjectOption);
+        Options.Add(PropertiesOption);
+        Options.Add(ConfigurationOption);
+        Options.Add(PlatformOption);
+        Options.Add(RuntimeOption);
+        Options.Add(FrameworkOption);
         SetAction((parseResult, cancellationToken) =>
             new Handler(msBuildProjectItemEvaluator).InvokeAsync(parseResult, cancellationToken));
     }
@@ -40,8 +55,26 @@ internal sealed class MigrateVerifyCommand : Command
             MigrationReport report;
             try
             {
+                var properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (option, name) in new[]
+                {
+                    (ConfigurationOption, "Configuration"), (PlatformOption, "Platform"),
+                    (RuntimeOption, "RuntimeIdentifier"), (FrameworkOption, "TargetFramework")
+                })
+                    if (parseResult.GetValue(option) is { } value)
+                        properties[name] = value;
+                foreach (var assignment in parseResult.GetValue(PropertiesOption) ?? [])
+                {
+                    var separator = assignment.IndexOf('=');
+                    if (separator <= 0 || !System.Text.RegularExpressions.Regex.IsMatch(assignment[..separator], @"^[A-Za-z_]\w*$"))
+                        throw new MechanicalOperationException("Each --property must use a literal Name=Value assignment.");
+                    properties[assignment[..separator]] = assignment[(separator + 1)..];
+                }
                 report = await new UwpMechanicalService(msBuildProjectItemEvaluator).VerifyAsync(
-                    new(parseResult.GetValue(TargetArgument)!, parseResult.GetValue(TargetProjectOption)),
+                    new(parseResult.GetValue(TargetArgument)!, parseResult.GetValue(TargetProjectOption))
+                    {
+                        GlobalProperties = properties
+                    },
                     cancellationToken);
             }
             catch (MechanicalOperationException exception)
@@ -68,6 +101,7 @@ internal sealed class MigrateVerifyCommand : Command
                 $"Target project graph: {verification.TargetProjectGraph.Status}; " +
                 $"{verification.TargetProjectGraph.NestedProjects.Count} nested project(s); " +
                 $"{verification.TargetProjectGraph.Issues.Count} issue(s).");
+            Console.Out.WriteLine($"Evaluation scope: {verification.TargetProjectGraph.Scope}.");
             Console.Out.WriteLine(
                 $"TODO contract: {report.Todos.Count} item(s); " +
                 $"{report.Todos.Count(todo => todo.Priority.Equals("required", StringComparison.OrdinalIgnoreCase))} required; " +

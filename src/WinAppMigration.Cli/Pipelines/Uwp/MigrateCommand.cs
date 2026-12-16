@@ -47,6 +47,12 @@ internal sealed class MigrateCommand : Command
                 "Record the target root as '.' so the generated directory can be relocated."
         };
 
+    public static Option<DirectoryInfo?> SourceWorkspaceOption { get; } =
+        new("--source-workspace")
+        {
+            Description = "Trusted source workspace containing referenced projects. Defaults to the source Git root, or the entry directory when no Git root exists."
+        };
+
     public MigrateCommand(MechanicalMigration.Engine engine)
         : base(
             "create",
@@ -59,6 +65,7 @@ internal sealed class MigrateCommand : Command
         Options.Add(QuietOption);
         Options.Add(PackageIdentityOption);
         Options.Add(PortableReportOption);
+        Options.Add(SourceWorkspaceOption);
         SetAction(async (parseResult, cancellationToken) =>
         {
             var source = parseResult.GetRequiredValue(SourceArgument);
@@ -68,7 +75,10 @@ internal sealed class MigrateCommand : Command
                 output,
                 parseResult.GetValue(NameOption),
                 parseResult.GetValue(PackageIdentityOption),
-                parseResult.GetValue(PortableReportOption));
+                parseResult.GetValue(PortableReportOption))
+            {
+                SourceWorkspace = parseResult.GetValue(SourceWorkspaceOption)
+            };
             if (!parseResult.GetValue(QuietOption))
             {
                 return await engine.MigrateAsync(request, cancellationToken);

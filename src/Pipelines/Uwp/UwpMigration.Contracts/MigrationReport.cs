@@ -160,6 +160,13 @@ public sealed class MigrationActivationIssue
 
 public sealed class MigrationDependencyAnalysis
 {
+    [JsonPropertyName("sourceWorkspace")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceWorkspace { get; set; }
+
+    [JsonPropertyName("scope")]
+    public string Scope { get; set; } = "static-candidate-declarations";
+
     [JsonPropertyName("status")]
     public string Status { get; set; } = "not-run";
 
@@ -193,6 +200,26 @@ public sealed class MigrationDependencyProject
     [JsonPropertyName("path")]
     public required string Path { get; set; }
 
+    [JsonPropertyName("targetProject")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetProject { get; set; }
+
+    [JsonPropertyName("migrationStatus")]
+    public string MigrationStatus { get; set; } = "not-migrated";
+
+    [JsonPropertyName("remainingWork")]
+    public List<string> RemainingWork { get; set; } = [];
+
+    [JsonPropertyName("inventory")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MigrationFileInventory? Inventory { get; set; }
+
+    [JsonPropertyName("copiedPaths")]
+    public List<string> CopiedPaths { get; set; } = [];
+
+    [JsonPropertyName("sharedFileItems")]
+    public List<MigrationSharedFileItem> SharedFileItems { get; set; } = [];
+
     [JsonPropertyName("targetFrameworks")]
     public List<string> TargetFrameworks { get; set; } = [];
 
@@ -207,6 +234,21 @@ public sealed class MigrationDependencyProject
     [JsonPropertyName("targetPlatformMinVersion")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TargetPlatformMinVersion { get; set; }
+}
+
+public sealed class MigrationSharedFileItem
+{
+    [JsonPropertyName("id")]
+    public required string Id { get; set; }
+
+    [JsonPropertyName("kind")]
+    public required string Kind { get; set; }
+
+    [JsonPropertyName("sourcePath")]
+    public required string SourcePath { get; set; }
+
+    [JsonPropertyName("targetPath")]
+    public required string TargetPath { get; set; }
 }
 
 public sealed class MigrationPackageReference
@@ -238,6 +280,14 @@ public sealed class MigrationPackageReference
 
 public sealed class MigrationProjectReference
 {
+    [JsonPropertyName("sourceDeclaration")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceDeclaration { get; set; }
+
+    [JsonPropertyName("sourceContext")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceContext { get; set; }
+
     [JsonPropertyName("include")]
     public required string Include { get; set; }
 
@@ -310,6 +360,12 @@ public sealed class MigrationUwpResidual
 
 public sealed class MigrationTargetProjectGraphVerification
 {
+    [JsonPropertyName("scope")]
+    public string Scope { get; set; } = "evaluated-context-and-candidate-ownership; not-all-configurations";
+
+    [JsonPropertyName("evaluations")]
+    public List<MigrationProjectEvaluation> Evaluations { get; set; } = [];
+
     [JsonPropertyName("status")]
     public string Status { get; set; } = "not-run";
 
@@ -322,6 +378,21 @@ public sealed class MigrationTargetProjectGraphVerification
 
     [JsonPropertyName("issues")]
     public List<MigrationTargetProjectGraphIssue> Issues { get; set; } = [];
+}
+
+public sealed class MigrationProjectEvaluation
+{
+    [JsonPropertyName("project")]
+    public required string Project { get; set; }
+
+    [JsonPropertyName("role")]
+    public required string Role { get; set; }
+
+    [JsonPropertyName("properties")]
+    public Dictionary<string, string> Properties { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    [JsonPropertyName("succeeded")]
+    public bool Succeeded { get; set; }
 }
 
 public sealed class MigrationTargetProjectGraphIssue

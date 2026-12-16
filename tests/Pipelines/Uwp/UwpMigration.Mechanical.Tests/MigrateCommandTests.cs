@@ -324,7 +324,7 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         await WriteAsync(conditionedSibling, "ConditionedDependency.csproj", """
             <Project Sdk="Microsoft.NET.Sdk">
               <ItemGroup>
-                <PackageReference Include="Must.Not.Be.Traversed" Version="9.9.9" />
+                <PackageReference Include="Conditional.Candidate" Version="9.9.9" />
               </ItemGroup>
             </Project>
             """);
@@ -343,9 +343,9 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         using var report = await ReadReportAsync(target);
         var dependencies = report.RootElement.GetProperty("dependencyAnalysis");
         Assert.AreEqual("review-required", dependencies.GetProperty("status").GetString());
-        Assert.AreEqual(2, dependencies.GetProperty("projects").GetArrayLength());
+        Assert.AreEqual(3, dependencies.GetProperty("projects").GetArrayLength());
         var packages = dependencies.GetProperty("packageReferences").EnumerateArray().ToList();
-        Assert.AreEqual(4, packages.Count);
+        Assert.AreEqual(5, packages.Count);
         Assert.IsTrue(packages.All(package =>
             package.GetProperty("compatibilityStatus").GetString() == "review-required"));
         Assert.IsTrue(packages.Any(package =>
@@ -369,7 +369,8 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         var projectReferences = dependencies.GetProperty("projectReferences").EnumerateArray().ToList();
         Assert.AreEqual(3, projectReferences.Count);
         var projectReference = projectReferences.Single(reference =>
-            reference.GetProperty("resolutionStatus").GetString() == "resolved");
+            reference.GetProperty("include").GetString() == @"..\SharedDependency\SharedDependency.csproj");
+        Assert.AreEqual("resolved", projectReference.GetProperty("resolutionStatus").GetString());
         Assert.AreEqual(
             @"..\SharedDependency\SharedDependency.csproj",
             projectReference.GetProperty("include").GetString());
@@ -385,14 +386,14 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
             reference.GetProperty("include").GetString()
                 == @"..\ConditionedDependency\ConditionedDependency.csproj");
         Assert.AreEqual(
-            "unresolved-condition",
+            "resolved",
             conditionedReference.GetProperty("resolutionStatus").GetString());
         Assert.AreEqual(
             "false",
             conditionedReference.GetProperty("condition").GetString());
-        Assert.IsFalse(packages.Any(package =>
+        Assert.IsTrue(packages.Any(package =>
             package.GetProperty("id").GetString()
-                == "Must.Not.Be.Traversed"));
+                == "Conditional.Candidate"));
         Assert.AreEqual(0, dependencies.GetProperty("issues").GetArrayLength());
         Assert.DoesNotContain("replacement", dependencies.ToString().ToLowerInvariant());
         var todo = report.RootElement.GetProperty("todos").EnumerateArray()
@@ -409,13 +410,13 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
         var librariesScope = strategies.Single(strategy => strategy.GetProperty("id").GetString()
             == "port-source-library").GetProperty("preconditions").ToString();
         StringAssert.Contains(librariesScope, "../SharedDependency/SharedDependency.csproj");
-        Assert.DoesNotContain("ConditionedDependency", librariesScope);
+        StringAssert.Contains(librariesScope, "ConditionedDependency");
         Assert.DoesNotContain("$(OptionalProject)", librariesScope);
         var unresolved = strategies.Single(strategy => strategy.GetProperty("id").GetString()
             == "resolve-source-dependency");
         StringAssert.Contains(unresolved.GetProperty("preconditions").ToString(), "Conditional.Concrete");
         StringAssert.Contains(unresolved.GetProperty("preconditions").ToString(), "$(ConditionalPackage)");
-        StringAssert.Contains(unresolved.GetProperty("preconditions").ToString(), "ConditionedDependency");
+        Assert.DoesNotContain("ConditionedDependency", unresolved.GetProperty("preconditions").ToString());
         StringAssert.Contains(unresolved.GetProperty("preconditions").ToString(), "$(OptionalProject)");
         StringAssert.Contains(unresolved.GetProperty("actions").ToString(), "leave that obligation unfinished");
     }
@@ -1244,7 +1245,9 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
 
     [TestMethod]
     [TestCategory("MigrationAcceptance")]
-    public async Task Verify_RefreshesMechanicalStateWithoutChangingDependencyDecisions()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Verify_RefreshesMechanicalStateWithoutChangingDependencyDecisions(bool missingWorkspaceMetadata)
     {
         var source = await CreateUwpSourceAsync("VerifyApp");
         await WriteAsync(source, "MainPage.xaml", "<Page />");
@@ -1258,6 +1261,15 @@ public partial class MigrateCommandTests : MigrateCommandTestBase
             reportPath,
             TestContext.CancellationToken))!;
         reportNode["dependencyAnalysis"]!["status"] = "resolved";
+        if (missingWorkspaceMetadata)
+        {
+            reportNode["dependencyAnalysis"]!.AsObject().Remove("sourceWorkspace");
+            foreach (var project in reportNode["dependencyAnalysis"]!["projects"]!.AsArray())
+            {
+                project!.AsObject().Remove("targetProject");
+                project.AsObject().Remove("migrationStatus");
+            }
+        }
         await File.WriteAllTextAsync(
             reportPath,
             reportNode.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),

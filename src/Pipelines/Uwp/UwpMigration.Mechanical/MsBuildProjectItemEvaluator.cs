@@ -25,17 +25,39 @@ public sealed class MsBuildProjectItemEvaluator(
     internal const string ProjectAssetsFileProperty = "ProjectAssetsFile";
     internal const string DuplicatePriItemsTarget = "CheckForDuplicatePriItems";
 
+    internal static readonly string[] ContextProperties =
+    [
+        ProjectAssetsFileProperty, "Configuration", "Platform", "TargetFramework",
+        "TargetFrameworks", "RuntimeIdentifier"
+    ];
+
+    public Task<MsBuildProjectItemEvaluation> EvaluateAsync(
+        FileInfo project,
+        CancellationToken cancellationToken = default) =>
+        EvaluateAsync(project, new Dictionary<string, string>(), cancellationToken);
+
     public async Task<MsBuildProjectItemEvaluation> EvaluateAsync(
         FileInfo project,
-        CancellationToken cancellationToken = default)
+        IReadOnlyDictionary<string, string> globalProperties,
+        CancellationToken cancellationToken)
     {
+        MsBuildProjectItemEvaluation Failure(string error) =>
+            MsBuildProjectItemEvaluation.Failure(error) with
+            {
+                GlobalProperties = new Dictionary<string, string>(globalProperties, StringComparer.OrdinalIgnoreCase)
+            };
+        if (globalProperties.Keys.Any(name => !System.Text.RegularExpressions.Regex.IsMatch(name, @"^[A-Za-z_][A-Za-z0-9_]*$")))
+            return Failure("MSBuild global property names must be literal identifiers.");
         var arguments = new List<string>
         {
             "msbuild",
             project.FullName
         };
         arguments.AddRange(ItemKinds.Select(kind => $"--getItem:{kind}"));
-        arguments.Add($"--getProperty:{ProjectAssetsFileProperty}");
+        arguments.AddRange(ContextProperties.Select(property => $"--getProperty:{property}"));
+        var propertyArguments = globalProperties.Select(property =>
+            $"--property:{property.Key}={EscapeProperty(property.Value)}").ToList();
+        arguments.AddRange(propertyArguments);
 
         try
         {
@@ -46,7 +68,7 @@ public sealed class MsBuildProjectItemEvaluator(
                     cancellationToken);
             if (exitCode != 0)
             {
-                return MsBuildProjectItemEvaluation.Failure(
+                return Failure(
                     string.IsNullOrWhiteSpace(error)
                         ? $"dotnet msbuild exited with code {exitCode}."
                         : error.Trim());
@@ -56,7 +78,7 @@ public sealed class MsBuildProjectItemEvaluator(
                     output,
                     out var groups))
             {
-                return MsBuildProjectItemEvaluation.Failure(
+                return Failure(
                     "dotnet msbuild returned malformed item JSON.");
             }
 
@@ -65,7 +87,7 @@ public sealed class MsBuildProjectItemEvaluator(
             {
                 if (!groups.TryGetValue(kind, out var facts))
                 {
-                    return MsBuildProjectItemEvaluation.Failure(
+                    return Failure(
                         $"dotnet msbuild omitted the requested {kind} item group.");
                 }
 
@@ -75,7 +97,7 @@ public sealed class MsBuildProjectItemEvaluator(
                         || !Path.IsPathFullyQualified(
                             fact.DefiningProjectFullPath))
                     {
-                        return MsBuildProjectItemEvaluation.Failure(
+                        return Failure(
                             $"dotnet msbuild returned an unqualified path for {kind} item '{fact.Identity}'.");
                     }
 
@@ -90,7 +112,7 @@ public sealed class MsBuildProjectItemEvaluator(
 
             var properties = MsBuildPropertyReader.Parse(
                 output,
-                [ProjectAssetsFileProperty]);
+                ContextProperties);
             var restoredPackageDirectories = new List<string>();
             var duplicatePriItemsValidated = false;
             if (properties.TryGetValue(
@@ -100,7 +122,7 @@ public sealed class MsBuildProjectItemEvaluator(
             {
                 if (!Path.IsPathFullyQualified(assetsFile))
                 {
-                    return MsBuildProjectItemEvaluation.Failure(
+                    return Failure(
                         "dotnet msbuild returned an unqualified ProjectAssetsFile path.");
                 }
                 if (File.Exists(assetsFile)
@@ -109,17 +131,18 @@ public sealed class MsBuildProjectItemEvaluator(
                         out restoredPackageDirectories,
                         out var assetsError))
                 {
-                    return MsBuildProjectItemEvaluation.Failure(
+                    return Failure(
                         $"The evaluated project assets file is invalid: {assetsError}");
                 }
                 if (File.Exists(assetsFile))
                 {
-                    var duplicateArguments = new[]
+                    var duplicateArguments = new List<string>
                     {
                         "msbuild",
                         project.FullName,
                         $"--target:{DuplicatePriItemsTarget}"
                     };
+                    duplicateArguments.AddRange(propertyArguments);
                     var (
                         duplicateExitCode,
                         duplicateOutput,
@@ -145,7 +168,7 @@ public sealed class MsBuildProjectItemEvaluator(
                                 DuplicatePriItemsTarget,
                                 StringComparison.OrdinalIgnoreCase))
                         {
-                            return MsBuildProjectItemEvaluation.Failure(
+                            return Failure(
                                 $"Target PRIResource duplicate-item validation failed: {duplicateMessage}");
                         }
                     }
@@ -155,7 +178,11 @@ public sealed class MsBuildProjectItemEvaluator(
             return MsBuildProjectItemEvaluation.Success(
                 items,
                 restoredPackageDirectories,
-                duplicatePriItemsValidated);
+                duplicatePriItemsValidated) with
+            {
+                GlobalProperties = new Dictionary<string, string>(globalProperties, StringComparer.OrdinalIgnoreCase),
+                Properties = properties
+            };
         }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
@@ -168,10 +195,14 @@ public sealed class MsBuildProjectItemEvaluator(
             or InvalidOperationException
             or Win32Exception)
         {
-            return MsBuildProjectItemEvaluation.Failure(
+            return Failure(
                 $"dotnet msbuild evaluation failed: {exception.Message}");
         }
     }
+
+    private static string EscapeProperty(string value) =>
+        string.Concat(value.Select(character => character is '%' or '$' or '@' or '(' or ')' or '*' or '?' or ';' or ',' or '\'' or '"'
+            ? $"%{(int)character:X2}" : character.ToString()));
 
     private static bool TryReadRestoredPackageDirectories(
         string assetsFile,

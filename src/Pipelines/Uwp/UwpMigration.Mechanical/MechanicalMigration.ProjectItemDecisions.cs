@@ -53,11 +53,21 @@ public static partial class MechanicalMigration
             string? DefiningProjectEvidencePath,
             IReadOnlyDictionary<string, string> Metadata);
 
+        internal static Task<ProjectItemEvaluationContext>
+            EvaluateProjectItemFactsAsync(
+                string targetRoot,
+                string targetProject,
+                IMsBuildProjectItemEvaluator evaluator,
+                CancellationToken cancellationToken) =>
+            EvaluateProjectItemFactsAsync(targetRoot, targetProject, evaluator,
+                new Dictionary<string, string>(), cancellationToken);
+
         internal static async Task<ProjectItemEvaluationContext>
             EvaluateProjectItemFactsAsync(
                 string targetRoot,
                 string targetProject,
                 IMsBuildProjectItemEvaluator evaluator,
+                IReadOnlyDictionary<string, string> globalProperties,
                 CancellationToken cancellationToken)
         {
             var buildContextRoot = FindTrustedBuildContextRoot(targetRoot);
@@ -87,6 +97,7 @@ public static partial class MechanicalMigration
 
             var evaluation = await evaluator.EvaluateAsync(
                 new FileInfo(targetProject),
+                globalProperties,
                 cancellationToken);
             if (!evaluation.Succeeded)
             {

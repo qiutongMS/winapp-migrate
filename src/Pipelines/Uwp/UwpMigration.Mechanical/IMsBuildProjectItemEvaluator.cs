@@ -18,6 +18,12 @@ public sealed record MsBuildProjectItemEvaluation(
 {
     public bool DuplicatePriItemsValidated { get; init; }
 
+    public IReadOnlyDictionary<string, string> GlobalProperties { get; init; } =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    public IReadOnlyDictionary<string, string> Properties { get; init; } =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
     public static MsBuildProjectItemEvaluation Success(
         IReadOnlyList<MsBuildProjectItem> items,
         IReadOnlyList<string>? restoredPackageDirectories = null,
@@ -36,4 +42,16 @@ public interface IMsBuildProjectItemEvaluator
     Task<MsBuildProjectItemEvaluation> EvaluateAsync(
         FileInfo project,
         CancellationToken cancellationToken = default);
+
+    Task<MsBuildProjectItemEvaluation> EvaluateAsync(
+        FileInfo project,
+        IReadOnlyDictionary<string, string> globalProperties,
+        CancellationToken cancellationToken) =>
+        globalProperties.Count == 0
+            ? EvaluateAsync(project, cancellationToken)
+            : Task.FromResult(MsBuildProjectItemEvaluation.Failure(
+                "This evaluator does not support explicit MSBuild global properties.") with
+                {
+                    GlobalProperties = new Dictionary<string, string>(globalProperties, StringComparer.OrdinalIgnoreCase)
+                });
 }

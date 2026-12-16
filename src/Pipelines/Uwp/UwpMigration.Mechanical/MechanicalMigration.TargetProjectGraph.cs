@@ -63,12 +63,30 @@ public static partial class MechanicalMigration
                 ?? await evaluator.EvaluateAsync(
                     new FileInfo(targetProject),
                     cancellationToken);
-            var referencedProjects = new Queue<MsBuildProjectItem>(entryEvaluation.Items.Where(item => item.Kind == "ProjectReference"));
+            RecordProjectEvaluation(analysis, entryProject, "entry", entryEvaluation);
+            if (NeedsFrameworkSelection(entryEvaluation))
+                analysis.Issues.Add(CreateTargetGraphIssue("target-project-graph-incomplete", "review-required",
+                    entryProject, null, [], [entryProject], [],
+                    "The multi-targeted entry has no selected TargetFramework; use --framework for the intended evaluation context."));
+            var referencedProjects = new Queue<(MsBuildProjectItem Reference, MsBuildProjectItemEvaluation Parent)>(
+                entryEvaluation.Items.Where(item => item.Kind == "ProjectReference").Select(item => (item, entryEvaluation)));
             var discovered = nestedProjects.Select(project => project.FullProjectPath)
                 .Append(targetProject).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var referencedEvaluations = new Dictionary<string, MsBuildProjectItemEvaluation>(StringComparer.OrdinalIgnoreCase);
-            while (referencedProjects.TryDequeue(out var reference))
+            var referencedEvaluations = new Dictionary<string, List<MsBuildProjectItemEvaluation>>(StringComparer.OrdinalIgnoreCase);
+            var visitedContexts = new HashSet<string>(StringComparer.Ordinal)
             {
+                EvaluationKey(targetProject, entryEvaluation.GlobalProperties)
+            };
+            while (referencedProjects.TryDequeue(out var edge))
+            {
+                if (visitedContexts.Count >= 256)
+                {
+                    analysis.Issues.Add(CreateTargetGraphIssue("target-project-graph-incomplete", "review-required",
+                        entryProject, null, ["ProjectReference"], [], [],
+                        "Project-reference evaluation exceeded 256 distinct property contexts; the remaining graph was not evaluated."));
+                    break;
+                }
+                var reference = edge.Reference;
                 if (!MigrationPathResolver.TryResolveContainedAbsolutePath(targetRoot, reference.FullPath,
                     out var referencedPath, out _, out _) || !File.Exists(referencedPath))
                 {
@@ -77,17 +95,30 @@ public static partial class MechanicalMigration
                         "An evaluated ProjectReference is missing, outside the contained target graph, or not safely inspectable."));
                     continue;
                 }
-                if (referencedPath.Equals(targetProject, StringComparison.OrdinalIgnoreCase)
-                    || referencedEvaluations.ContainsKey(referencedPath))
+                if (!TryReferenceProperties(edge.Parent, reference, out var properties, out var propertyError))
+                {
+                    analysis.Issues.Add(CreateTargetGraphIssue("target-project-graph-incomplete", "review-required",
+                        entryProject, null, ["ProjectReference"], [reference.Identity], [], propertyError));
+                    continue;
+                }
+                if (!visitedContexts.Add(EvaluationKey(referencedPath, properties)))
                     continue;
                 if (discovered.Add(referencedPath))
                     nestedProjects.Add(new NestedTargetProject(
                         NormalizePath(Path.GetRelativePath(targetRoot, referencedPath)),
                         NormalizePath(Path.GetRelativePath(targetRoot, Path.GetDirectoryName(referencedPath)!)), referencedPath));
-                var referencedEvaluation = await evaluator.EvaluateAsync(new FileInfo(referencedPath), cancellationToken);
-                referencedEvaluations[referencedPath] = referencedEvaluation;
+                var referencedEvaluation = await evaluator.EvaluateAsync(new FileInfo(referencedPath), properties, cancellationToken);
+                RecordProjectEvaluation(analysis, NormalizePath(Path.GetRelativePath(targetRoot, referencedPath)),
+                    "evaluated-reference", referencedEvaluation);
+                if (NeedsFrameworkSelection(referencedEvaluation))
+                    analysis.Issues.Add(CreateTargetGraphIssue("target-project-graph-incomplete", "review-required",
+                        entryProject, null, ["ProjectReference"], [reference.Identity], [],
+                        "A multi-targeted reference has no selected TargetFramework. Set its reference-specific framework metadata; evaluation did not run build-time framework negotiation."));
+                if (!referencedEvaluations.TryGetValue(referencedPath, out var evaluations))
+                    referencedEvaluations[referencedPath] = evaluations = [];
+                evaluations.Add(referencedEvaluation);
                 foreach (var child in referencedEvaluation.Items.Where(item => item.Kind == "ProjectReference"))
-                    referencedProjects.Enqueue(child);
+                    referencedProjects.Enqueue((child, referencedEvaluation));
             }
             // Directory discovery remains an accidental-SDK-glob check, not a substitute for references.
             analysis.NestedProjects = nestedProjects.Select(project => project.ProjectPath).ToList();
@@ -128,81 +159,56 @@ public static partial class MechanicalMigration
                             : "incomplete");
             }
 
+            var owners = new List<(string Project, string FullPath, MsBuildProjectItemEvaluation Evaluation, Dictionary<string, HashSet<string>> Items)>
+            {
+                (entryProject, targetProject, entryEvaluation, entryOwnership)
+            };
             foreach (var nestedProject in nestedProjects)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var nestedEvaluation = referencedEvaluations.TryGetValue(nestedProject.FullProjectPath, out var evaluated)
-                    ? evaluated : await evaluator.EvaluateAsync(
-                    new FileInfo(nestedProject.FullProjectPath),
-                    cancellationToken);
-                var nestedError = string.Empty;
-                if (!nestedEvaluation.Succeeded
-                    || !TryCollectContainedOwnership(
-                        targetRoot,
-                        nestedEvaluation.Items,
-                        nestedEvaluation.RestoredPackageDirectories,
-                        out var nestedOwnership,
-                        out var nestedExternalItems,
-                        out nestedError))
+                if (!referencedEvaluations.TryGetValue(nestedProject.FullProjectPath, out var nestedEvaluations))
                 {
-                    analysis.Issues.Add(CreateTargetGraphIssue(
-                        "target-project-graph-incomplete",
-                        "review-required",
-                        entryProject,
-                        nestedProject,
-                        [],
-                        [nestedProject.ProjectPath],
-                        [],
-                        nestedEvaluation.Error ?? nestedError));
-                    continue;
+                    var candidate = await evaluator.EvaluateAsync(new FileInfo(nestedProject.FullProjectPath), cancellationToken);
+                    RecordProjectEvaluation(analysis, nestedProject.ProjectPath, "candidate-ownership-only", candidate);
+                    nestedEvaluations = [candidate];
                 }
-                AddExternalTargetItemsIssue(
-                    analysis,
-                    entryProject,
-                    nestedProject,
-                    nestedExternalItems);
-
-                var collisionPaths = entryOwnership.Keys
-                    .Intersect(
-                        nestedOwnership.Keys,
-                        StringComparer.OrdinalIgnoreCase)
-                    .Where(File.Exists)
-                    .Where(path => IsGeneratedTargetPath(NormalizePath(Path.GetRelativePath(targetRoot, path)))
-                        || nestedOwnership[path].Any(kind => kind is "Compile" or "Page" or "ApplicationDefinition")
-                            && entryEvaluation.Items.Any(item => item.FullPath.Equals(path, StringComparison.OrdinalIgnoreCase)
-                            && item.Kind is "Compile" or "Page" or "ApplicationDefinition"
-                            && IsDefaultTargetCompileDefinition(item)
-                            && path.StartsWith(Path.GetDirectoryName(nestedProject.FullProjectPath)! + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
-                    .Order(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                if (collisionPaths.Count == 0)
+                foreach (var nestedEvaluation in nestedEvaluations)
                 {
-                    continue;
+                    var nestedError = string.Empty;
+                    if (!nestedEvaluation.Succeeded
+                        || !TryCollectContainedOwnership(
+                            targetRoot, nestedEvaluation.Items, nestedEvaluation.RestoredPackageDirectories,
+                            out var nestedOwnership, out var nestedExternalItems, out nestedError))
+                    {
+                        analysis.Issues.Add(CreateTargetGraphIssue(
+                            "target-project-graph-incomplete", "review-required", entryProject, nestedProject,
+                            [], [nestedProject.ProjectPath], [], nestedEvaluation.Error ?? nestedError));
+                        continue;
+                    }
+                    AddExternalTargetItemsIssue(analysis, entryProject, nestedProject, nestedExternalItems);
+                    foreach (var owner in owners.Where(owner =>
+                        !owner.FullPath.Equals(nestedProject.FullProjectPath, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        var collisionPaths = owner.Items.Keys.Intersect(nestedOwnership.Keys, StringComparer.OrdinalIgnoreCase)
+                            .Where(File.Exists)
+                            .Where(path => IsGeneratedTargetPath(NormalizePath(Path.GetRelativePath(targetRoot, path)))
+                                || nestedOwnership[path].Any(IsCompilationItemKind)
+                                    && HasDefaultCompilationOwnership(owner.Evaluation, path, nestedProject.FullProjectPath)
+                                || owner.Items[path].Any(IsCompilationItemKind)
+                                    && HasDefaultCompilationOwnership(nestedEvaluation, path, owner.FullPath))
+                            .Order(StringComparer.OrdinalIgnoreCase).ToList();
+                        if (collisionPaths.Count == 0)
+                            continue;
+                        var relativePaths = collisionPaths.Select(path => NormalizePath(Path.GetRelativePath(targetRoot, path))).ToList();
+                        var itemKinds = collisionPaths.SelectMany(path => owner.Items[path].Concat(nestedOwnership[path]))
+                            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+                        analysis.Issues.Add(CreateTargetGraphIssue(
+                            "nested-project-default-item-collision", "error", entryProject, nestedProject,
+                            itemKinds, relativePaths.Take(8).ToList(), relativePaths.Where(IsGeneratedTargetPath).Take(8).ToList(),
+                            $"Projects '{owner.Project}' and '{nestedProject.ProjectPath}' both evaluate {collisionPaths.Count} contained physical file(s) as owned items."));
+                    }
+                    owners.Add((nestedProject.ProjectPath, nestedProject.FullProjectPath, nestedEvaluation, nestedOwnership));
                 }
-
-                var relativePaths = collisionPaths
-                    .Select(path => NormalizePath(
-                        Path.GetRelativePath(targetRoot, path)))
-                    .ToList();
-                var itemKinds = collisionPaths
-                    .SelectMany(path => entryOwnership[path]
-                        .Concat(nestedOwnership[path]))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Order(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                var generatedPaths = relativePaths
-                    .Where(IsGeneratedTargetPath)
-                    .Take(8)
-                    .ToList();
-                analysis.Issues.Add(CreateTargetGraphIssue(
-                    "nested-project-default-item-collision",
-                    "error",
-                    entryProject,
-                    nestedProject,
-                    itemKinds,
-                    relativePaths.Take(8).ToList(),
-                    generatedPaths,
-                    $"The entry and nested projects both evaluate {collisionPaths.Count} contained physical file(s) as owned items."));
             }
 
             var status = analysis.Issues.Any(issue =>
@@ -216,6 +222,72 @@ public static partial class MechanicalMigration
             return FinalizeTargetProjectGraphAnalysis(
                 analysis,
                 status);
+        }
+
+        private static bool IsCompilationItemKind(string kind) => kind is "Compile" or "Page" or "ApplicationDefinition";
+
+        private static bool NeedsFrameworkSelection(MsBuildProjectItemEvaluation evaluation) =>
+            evaluation.Properties.TryGetValue("TargetFrameworks", out var frameworks) && !string.IsNullOrWhiteSpace(frameworks)
+            && (!evaluation.Properties.TryGetValue("TargetFramework", out var framework) || string.IsNullOrWhiteSpace(framework));
+
+        private static bool HasDefaultCompilationOwnership(MsBuildProjectItemEvaluation evaluation, string path, string otherProject) =>
+            path.StartsWith(Path.GetDirectoryName(otherProject)! + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            && evaluation.Items.Any(item => item.FullPath.Equals(path, StringComparison.OrdinalIgnoreCase)
+                && IsCompilationItemKind(item.Kind) && IsDefaultTargetCompileDefinition(item));
+
+        private static string EvaluationKey(string path, IReadOnlyDictionary<string, string> properties) =>
+            path.ToUpperInvariant() + "\n" + System.Text.Json.JsonSerializer.Serialize(
+                properties.OrderBy(property => property.Key, StringComparer.OrdinalIgnoreCase)
+                    .Select(property => new KeyValuePair<string, string>(property.Key.ToUpperInvariant(), property.Value)));
+
+        private static void RecordProjectEvaluation(
+            MigrationTargetProjectGraphVerification analysis, string project, string role, MsBuildProjectItemEvaluation evaluation)
+        {
+            var properties = new Dictionary<string, string>(evaluation.GlobalProperties, StringComparer.OrdinalIgnoreCase);
+            foreach (var property in evaluation.Properties.Where(property => property.Key != MsBuildProjectItemEvaluator.ProjectAssetsFileProperty))
+                properties[property.Key] = property.Value;
+            analysis.Evaluations.Add(new()
+            {
+                Project = project, Role = role, Properties = properties, Succeeded = evaluation.Succeeded
+            });
+        }
+
+        private static bool TryReferenceProperties(
+            MsBuildProjectItemEvaluation parent, MsBuildProjectItem reference,
+            out Dictionary<string, string> properties, out string error)
+        {
+            properties = new Dictionary<string, string>(parent.GlobalProperties, StringComparer.OrdinalIgnoreCase);
+            error = string.Empty;
+            properties.Remove("TargetFramework");
+            foreach (var name in new[] { "Configuration", "Platform" })
+                if (!properties.ContainsKey(name) && parent.Properties.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value))
+                    properties[name] = value;
+            foreach (var name in new[] { "GlobalPropertiesToRemove", "UndefineProperties" })
+                if (reference.Metadata.TryGetValue(name, out var removed))
+                    foreach (var key in removed.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        properties.Remove(key);
+            foreach (var name in new[] { "Properties", "SetConfiguration", "SetPlatform", "SetTargetFramework", "AdditionalProperties" })
+            {
+                if (!reference.Metadata.TryGetValue(name, out var assignments) || string.IsNullOrWhiteSpace(assignments))
+                    continue;
+                foreach (var assignment in assignments.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var separator = assignment.IndexOf('=');
+                    if (separator <= 0 || ContainsMsBuildExpression(assignment))
+                    {
+                        error = $"ProjectReference '{reference.Identity}' has unresolved {name} metadata; its build context was not guessed.";
+                        return false;
+                    }
+                    var key = assignment[..separator].Trim();
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(key, @"^[A-Za-z_]\w*$"))
+                    {
+                        error = $"ProjectReference '{reference.Identity}' has an invalid global property name.";
+                        return false;
+                    }
+                    properties[key] = assignment[(separator + 1)..].Trim();
+                }
+            }
+            return true;
         }
 
         private static bool TryCollectContainedOwnership(

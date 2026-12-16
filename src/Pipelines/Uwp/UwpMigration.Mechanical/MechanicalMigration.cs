@@ -154,6 +154,29 @@ public static partial class MechanicalMigration
                 return 1;
             }
 
+            if (!TryResolveSourceWorkspace(sourceRoot, request.SourceWorkspace, out var sourceWorkspace, out var workspaceError))
+            {
+                Console.Out.WriteLine($"[ERROR] {workspaceError}");
+                return 1;
+            }
+            var dependencies = AnalyzeSourceDependencies(sourceRoot, sourceProject, sourceWorkspace);
+            PlanSourceProjects(sourceRoot, sourceProject!, dependencies);
+            if (sourceFiles.Any(file => Path.GetRelativePath(sourceRoot, file).Split(Path.DirectorySeparatorChar)[0]
+                    .Equals(MigratedProjectsDirectory, StringComparison.OrdinalIgnoreCase))
+                || dependencies.Projects.Where(project => project.MigrationStatus is "planned" or "entry-project")
+                    .Any(project => Directory.Exists(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(project.Path, sourceRoot))!, SharedFilesDirectory)))
+                || dependencies.Projects.Any(project => PathsOverlap(
+                    Path.GetDirectoryName(Path.GetFullPath(project.Path, sourceRoot))!, targetRoot)))
+            {
+                Console.Out.WriteLine("[ERROR] The output overlaps a source dependency, or the source uses a reserved .migration-projects/.migration-files directory.");
+                return 1;
+            }
+            var libraryRoots = dependencies.Projects.Where(project => project.MigrationStatus == "planned")
+                .Select(project => Path.GetDirectoryName(Path.GetFullPath(project.Path, sourceRoot))!).ToList();
+            sourceFiles = sourceFiles.Where(file => !libraryRoots.Any(root =>
+                root.StartsWith(sourceRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                && file.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))).ToList();
+
             var unsupportedOutputEntries = GetUnsupportedOutputEntries(targetRoot);
             if (unsupportedOutputEntries.Count > 0)
             {
@@ -245,7 +268,9 @@ public static partial class MechanicalMigration
                 Summary = "Created the target with the official WinUI project template",
                 ChangedFiles = 1
             });
-            report.DependencyAnalysis = AnalyzeSourceDependencies(sourceRoot, sourceProject);
+            report.DependencyAnalysis = dependencies;
+            dependencies.Projects.Single(project => project.MigrationStatus == "entry-project").TargetProject =
+                NormalizePath(Path.GetRelativePath(targetRoot, targetProject));
             Console.Out.WriteLine(
                 $"    Inventoried {report.DependencyAnalysis.PackageReferences.Count} package reference(s) and " +
                 $"{report.DependencyAnalysis.ProjectReferences.Count} project reference(s) across " +
@@ -326,9 +351,17 @@ public static partial class MechanicalMigration
             }
 
             // ── 2. Preserve UWP .csproj / .appxmanifest under .uwp-source/ ───────
+            MigrateSourceLibraries(sourceRoot, targetRoot, targetProject, report.DependencyAnalysis);
+            report.Transforms.Add(new MigrationTransform
+            {
+                Id = "UWMIG-SOURCE-PROJECTS",
+                Summary = "Mechanically migrated supported candidate libraries and retained conditional project-reference boundaries",
+                ChangedFiles = report.DependencyAnalysis.Projects.Count(project => project.MigrationStatus == "mechanically-migrated")
+            });
             PreserveUwpReferences(sourceRoot, targetRoot, sourceFiles, preservedStartup, report);
             AddSourceBuildContractTodo(
                 sourceRoot, sourceProject, preservedBuildFiles, copied.Concat(preservedStartup), report);
+            AddSourceProjectGuidance(targetRoot, report);
             var rootedStartupFiles = 0;
             foreach (var startup in new[] { "App.xaml.cs", "MainWindow.xaml.cs" })
             {
@@ -406,7 +439,9 @@ public static partial class MechanicalMigration
                 sourceProject,
                 targetRoot,
                 targetProject,
-                applyChanges: true);
+                applyChanges: true,
+                null,
+                report.DependencyAnalysis);
             report.Transforms.Add(new MigrationTransform
             {
                 Id = "UWMIG-PROJECT-ITEMS",
@@ -461,7 +496,9 @@ public static partial class MechanicalMigration
                 ? "mechanical-migration-complete"
                 : "mechanical-verification-failed";
 
-            report.Summary.CopiedFiles = copied.Count;
+            report.Summary.CopiedFiles = copied.Count
+                + report.DependencyAnalysis.Projects.Sum(project => (project.Inventory?.CopiedFiles ?? 0)
+                    + project.SharedFileItems.DistinctBy(item => item.TargetPath, StringComparer.OrdinalIgnoreCase).Count());
             report.Summary.TransformOperations = report.Transforms.Sum(transform => transform.ChangedFiles);
             report.Summary.TodoCategories = report.Todos.Count;
             var reportPath = Path.Combine(targetRoot, "migration-report.json");
